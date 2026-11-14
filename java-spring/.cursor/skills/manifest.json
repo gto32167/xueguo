@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "platform": "java-spring",
-  "kernelVersion": "1.6.0",
-  "bundleVersion": "1.6.0",
-  "updatedAt": "2026-11-06",
+  "kernelVersion": "1.7.0",
+  "bundleVersion": "1.7.0",
+  "updatedAt": "2026-11-14",
   "skills": [
     {
       "name": "project-bootstrap",
@@ -15,10 +15,10 @@
     },
     {
       "name": "backend-feature-spec",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "category": "workflow",
       "status": "draft",
-      "description": "读取 PRD 原文并拆解为 docs/features/<slug> 规格工件，逐条对照 PRD 并登记 prd_ref。",
+      "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。",
       "dependsOn": []
     },
     {
@@ -31,10 +31,10 @@
     },
     {
       "name": "feature-analyze",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "category": "quality",
       "status": "draft",
-      "description": "在实现前检查 Spec、任务、验证和 Constitution 的一致性。",
+      "description": "在实现前检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 的一致性，发现 FR 无归属和漏实现。",
       "dependsOn": [
         "backend-feature-spec"
       ]

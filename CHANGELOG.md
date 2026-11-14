@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.7.0 - 2026-11-14
+
+- 借鉴 fe-agent-workflow 的细粒度规格实践，升级规格拆解体系，目标是机械可查地防止漏需求、漏实现。
+- 新增 `requirements-inventory.md` 模板：PRD 逐条抽取为 FR 总表，记录来源章节、接口、状态场景、归属（本特性/子特性/Out）和缺料；覆盖率"未归属"必须为 0；澄清与口径变更留痕。
+- 新增 `child-features.md` 模板：大需求拆子特性，登记子列表、批次、依赖边、共享资产和实现顺序；每个子特性独立目录，禁止空壳子规格。
+- 新增 `source-inventory.md` 模板：需求到实现落点的端到端追溯（spec 落点、task、实现落点），`pending` 未清零不得标记 `ready`。
+- 新增 `e2e.md` 模板：写码前定义 P0 验收冒烟场景，`feature-verify` 实现后执行回填。
+- `spec.md` 模板升级：功能需求表增加来源列，新增接口行为表（异常/空值/防重落行）、状态与流转、调用与依赖、待确认 `OQ-xxx` 和决策记录章节。
+- `backend-feature-spec` 升级 0.4.0：材料清点 → PRD 归档 → 规模判定 → epic 拆子 → 需求清单 → 深度规格 → 追溯清单 → 冒烟场景的完整流水线。
+- `feature-analyze` 升级 0.2.0：检查矩阵新增需求清单、追溯清单、子特性完整性、接口行为深度和高严重度 OQ 门禁。
+- `feature-check.ps1` 升级：`requirements-inventory.md` 未归属大于 0、`status.yaml` 为 `ready/done` 但 `source-inventory.md` 的 `pending` 未清零时判 CRITICAL（脚本改用 UTF-8 BOM 以兼容 Windows PowerShell 5.1 中文正则）。
+- `feature-verify` 接入 `e2e.md` P0 场景执行；后端黄金路径文档补充规格工件清单和裁剪规则。
+
 ## 1.6.0 - 2026-11-06
 
 - 新增 PRD 拆解链路：`discovery.md`、`baseline-spec.md` 和 Feature `proposal.md` 增加 `prd_ref` 字段登记 PRD 来源；`backend-feature-spec` 升级为 0.3.0，要求先读 PRD 原文、逐条对照拆解，本期不做的条目显式写入 Non-Goals。

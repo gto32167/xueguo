@@ -10,7 +10,15 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.6.0** | **1.6.0** | 2026-11-06 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.7.0** | **1.7.0** | 2026-11-14 | [CHANGELOG.md](CHANGELOG.md) |
+
+1.7 借鉴细粒度规格实践，把"写码前把需求抽全、落点可追溯"变成机械可查的门禁：
+
+- 新增需求清单 `requirements-inventory.md`：PRD 逐条抽取为 FR 总表（来源、归属、缺料、口径变更），覆盖率"未归属"必须为 0；Out 条目必须给理由。
+- 大需求拆子特性：`child-features.md` 登记子列表、依赖边、共享资产和实现顺序，每个子特性独立目录，禁止空壳子规格。
+- 新增追溯清单 `source-inventory.md`：每条 FR 落到 spec 落点、task 和实现落点，`pending` 未清零不得标记 `ready`。
+- spec.md 增加接口行为表（异常/空值/防重落行）、状态流转、调用与依赖、待确认 `OQ-xxx` 和决策记录；`e2e.md` 写码前定义 P0 验收场景。
+- `feature-check.ps1` 门禁升级：未归属大于 0、`ready` 但 `pending` 未清零直接 CRITICAL。
 
 1.6 把需求和 BUG 两侧接入规格链路：
 
@@ -185,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.6.0
+PASS: Xueguo Framework 1.7.0
 ```
 
 ## 开源协议

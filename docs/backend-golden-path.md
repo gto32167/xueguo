@@ -7,10 +7,18 @@
 ## 标准流程
 
 ```text
-bootstrap -> spec -> analyze -> contract -> implement -> verify -> finish
+bootstrap -> spec（清单/拆子/深度） -> analyze -> contract -> implement -> verify -> finish
 ```
 
-该路径适用于 L2/L3 契约变更，进入实现前先运行 `feature-analyze` 检查 Spec、任务、验证和 Constitution 映射。L0/L1 局部修复使用 `docs/change-risk-routing.md` 的轻量路径；一旦发现共享字段、消费者或接口影响，立即升级到本路径。
+该路径适用于 L2/L3 契约变更，进入实现前先运行 `feature-analyze` 检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 映射。L0/L1 局部修复使用 `docs/change-risk-routing.md` 的轻量路径；一旦发现共享字段、消费者或接口影响，立即升级到本路径。
+
+## 规格工件
+
+`spec` 阶段由 `backend-feature-spec` 产出，按规模裁剪：
+
+- 必建：`proposal.md`、`spec.md`（六要素 + 接口行为 + 待确认 + 决策记录）、`requirements-inventory.md`（FR 总表，未归属必须为 0）、`source-inventory.md`（需求到实现落点追溯）、`tasks.md`、`verify.md`。
+- 大需求拆子：`child-features.md`（子列表、依赖边、共享资产），每个子特性独立目录，禁止空壳子规格。
+- 验收先行：`e2e.md` 定义 P0 冒烟场景，实现后由 `feature-verify` 执行回填。
 
 ## 必查链路
 

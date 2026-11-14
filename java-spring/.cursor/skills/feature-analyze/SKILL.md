@@ -1,7 +1,7 @@
 ---
 name: feature-analyze
-version: 0.1.0
-description: 在实现前检查 Spec、Plan、Tasks、Verify 和 Constitution 的一致性，发现 Spec 漂移、越权实现和未覆盖验收标准。用户说 analyze、Spec 评审或 ready 前触发。
+version: 0.2.0
+description: 在实现前检查 Spec、需求清单、追溯清单、Plan、Tasks、Verify 和 Constitution 的一致性，发现 Spec 漂移、FR 无归属、漏实现和未覆盖验收标准。用户说 analyze、Spec 评审或 ready 前触发。
 ---
 
 # Feature Analyze
@@ -12,18 +12,24 @@ description: 在实现前检查 Spec、Plan、Tasks、Verify 和 Constitution �
 
 ## 必读工件
 
-读取 `docs/features/<slug>/proposal.md`、`spec.md`、`design.md`、`tasks.md`、`verify.md`、`field-map.md` 和 `docs/constitution.md`。存在 `e2e.md`、`capability-map.md` 时一并读取。
+读取 `docs/features/<slug>/proposal.md`、`spec.md`、`requirements-inventory.md`、`source-inventory.md`、`design.md`、`tasks.md`、`verify.md`、`field-map.md` 和 `docs/constitution.md`。存在 `e2e.md`、`child-features.md`、`capability-map.md` 时一并读取。
 
 ## 检查矩阵
 
 1. `spec.md` 必须包含 Problem Statement、Success Metrics、User Stories、Acceptance Criteria、Non-Goals 和 Constraints。
 2. Success Metrics 使用唯一 `SM-xxx` 编号；Acceptance Criteria 使用唯一 `AC-xxx` 编号，不能重复或为空。
-3. `tasks.md` 每个任务必须有 `spec_refs`、独立 `deliverable` 和 `verification`，且引用真实的 `AC-xxx` 或 `SM-xxx`。
-4. `verify.md` 必须逐条覆盖 Spec 中的 `AC-xxx` / `SM-xxx`，每条都有结果和证据；未验证项必须登记风险。
-5. 每条 AC 至少关联一个任务和一个验证项；没有映射时为 CRITICAL。
-6. Plan/design 中新增的接口、数据表、依赖、权限、状态行为和部署步骤必须出现在 Spec 的 Constraints、Acceptance Criteria 或明确的范围内；否则为 CRITICAL。
-7. 对照 `docs/constitution.md` 检查领域落点、DTO 字段链路、测试、依赖、安全、日志和 Apifox 约束；违反原则为 CRITICAL，明确 N/A 原因为 WARNING。
-8. Plan 暴露 Spec 遗漏时，状态为 `NEEDS_SPEC_REVISION`，禁止进入实现；修改 Spec 后必须重新执行本 Skill。
+3. `spec.md` 接口行为表必须覆盖每个入口的异常、空值和防重口径；只写主流程为 WARNING。
+4. `requirements-inventory.md`：L2/L3 新建特性必须创建；覆盖率"未归属"必须为 0，Out 必须有理由，量化口径不得在 spec 中丢失。
+5. `source-inventory.md`：每条 FR 有 spec 落点和 task；`pending` 未为 0 时 `status.yaml` 不得为 `ready`。
+6. 存在 `child-features.md` 时：每个子列表 slug 必须有对应特性目录，且子 spec 不得为空壳（至少含 FR 表、接口行为、验收场景和 AC）。
+7. `tasks.md` 每个任务必须有 `spec_refs`、独立 `deliverable` 和 `verification`，且引用真实的 `AC-xxx` 或 `SM-xxx`。
+8. `verify.md` 必须逐条覆盖 Spec 中的 `AC-xxx` / `SM-xxx`，每条都有结果和证据；未验证项必须登记风险。
+9. 每条 AC 至少关联一个任务和一个验证项；没有映射时为 CRITICAL。
+10. 存在 `e2e.md` 时：P0 场景必须映射到 AC；缺失时为 WARNING。
+11. Plan/design 中新增的接口、数据表、依赖、权限、状态行为和部署步骤必须出现在 Spec 的 Constraints、Acceptance Criteria 或明确的范围内；否则为 CRITICAL。
+12. 对照 `docs/constitution.md` 检查领域落点、DTO 字段链路、测试、依赖、安全、日志和 Apifox 约束；违反原则为 CRITICAL，明确 N/A 原因为 WARNING。
+13. spec.md 存在未解决的高严重度 `OQ` 时，必须已登记人工门禁；否则为 WARNING。
+14. Plan 暴露 Spec 遗漏时，状态为 `NEEDS_SPEC_REVISION`，禁止进入实现；修改 Spec 后必须重新执行本 Skill。
 
 ## 输出
 
@@ -34,6 +40,10 @@ description: 在实现前检查 Spec、Plan、Tasks、Verify 和 Constitution �
 |---|---|---|
 | 六要素 | pass/fail | |
 | AC/SM 编号 | pass/fail | |
+| 接口行为深度 | pass/warn | |
+| inventory 未归属 | pass/fail/warn | |
+| source-inventory pending | pass/warn | |
+| 子特性完整性 | pass/warn/na | |
 | spec -> tasks | pass/fail | |
 | tasks -> verify | pass/fail | |
 | AC -> 测试/证据 | pass/fail | |

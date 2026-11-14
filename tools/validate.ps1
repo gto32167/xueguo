@@ -32,6 +32,10 @@ $required = @(
     "java-spring\docs\features\_template\spec.md",
     "java-spring\docs\features\_template\tasks.md",
     "java-spring\docs\features\_template\verify.md",
+    "java-spring\docs\features\_template\requirements-inventory.md",
+    "java-spring\docs\features\_template\source-inventory.md",
+    "java-spring\docs\features\_template\child-features.md",
+    "java-spring\docs\features\_template\e2e.md",
     "tools\install.ps1",
     "tools\upgrade.ps1",
     "tools\xueguo.ps1",
@@ -50,8 +54,8 @@ foreach ($file in $textFiles) {
     if ($content.Contains([char]0xfffd)) { $errors += "Found replacement character: $($file.FullName)" }
 }
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw -Encoding UTF8).Trim()
-if ($version -ne '1.6.0') { $errors += "VERSION must be 1.6.0, actual: $version" }
+if ($version -ne '1.7.0') { $errors += "VERSION must be 1.7.0, actual: $version" }
 $installContent = Get-Content -LiteralPath (Join-Path $root 'tools\install.ps1') -Raw -Encoding UTF8
 if ($installContent -notmatch '(?m)^\s*rollover_threshold_tokens:\s*260000\s*$') { $errors += "Default rollover threshold must be 260000 tokens." }
 if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-Write-Output "PASS: Xueguo Framework 1.6.0"
+Write-Output "PASS: Xueguo Framework 1.7.0"

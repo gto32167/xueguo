@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)] [string]$FeatureRoot,
     [string]$BaseRef = ""
 )
@@ -65,6 +65,67 @@ foreach ($id in $acIds + $smIds) {
     if ($tasks -notmatch [regex]::Escape($id)) { $critical += "$id is not referenced by tasks.md" }
     if ($verify -notmatch [regex]::Escape($id)) { $critical += "$id is not referenced by verify.md" }
 }
+
+# --- 1.7 additions: requirements inventory, source inventory, child features, open questions ---
+
+$inventoryPath = Join-Path $root "requirements-inventory.md"
+if (Test-Path -LiteralPath $inventoryPath -PathType Leaf) {
+    $inventory = Get-Content -LiteralPath $inventoryPath -Raw -Encoding UTF8
+    if ($inventory -notmatch "(?im)^#{1,3}\s+FR ") { $warnings += "Requirements inventory has no FR table section" }
+    $unassigned = [regex]::Match($inventory, "(?m)未归属[^\r\n|]*\|\s*(\d+)\s*\|")
+    if (-not $unassigned.Success) {
+        $warnings += "Requirements inventory coverage table has no unassigned counter"
+    } elseif ([int]$unassigned.Groups[1].Value -gt 0) {
+        $critical += "Requirements inventory has $($unassigned.Groups[1].Value) unassigned FR items"
+    }
+} else {
+    $warnings += "Requirements inventory is missing; L2/L3 features should include requirements-inventory.md"
+}
+
+$statusValue = ""
+$statusPath = Join-Path $root "status.yaml"
+if (Test-Path -LiteralPath $statusPath -PathType Leaf) {
+    $statusContent = Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8
+    $statusMatch = [regex]::Match($statusContent, '(?m)^status:\s*"?([A-Za-z-]+)"?')
+    if ($statusMatch.Success) { $statusValue = $statusMatch.Groups[1].Value.ToLowerInvariant() }
+}
+
+$sourceInventoryPath = Join-Path $root "source-inventory.md"
+if (Test-Path -LiteralPath $sourceInventoryPath -PathType Leaf) {
+    $sourceInventory = Get-Content -LiteralPath $sourceInventoryPath -Raw -Encoding UTF8
+    $pending = [regex]::Match($sourceInventory, "(?m)pending[^\r\n|]*\|\s*(\d+)\s*\|")
+    if (-not $pending.Success) {
+        $warnings += "Source inventory coverage table has no pending counter"
+    } elseif (($statusValue -eq "ready" -or $statusValue -eq "done") -and [int]$pending.Groups[1].Value -gt 0) {
+        $critical += "Source inventory still has $($pending.Groups[1].Value) pending items while status is $statusValue"
+    }
+} else {
+    $warnings += "Source inventory is missing; L2/L3 features should include source-inventory.md"
+}
+
+$childFeaturesPath = Join-Path $root "child-features.md"
+if (Test-Path -LiteralPath $childFeaturesPath -PathType Leaf) {
+    $childLines = Get-Content -LiteralPath $childFeaturesPath -Encoding UTF8
+    $childSlugs = @($childLines | Where-Object { $_ -notmatch '\|\s*slug\s*\|' } | ForEach-Object {
+        [regex]::Match($_, '^\|\s*([a-z][a-z0-9-]*[a-z0-9]|[a-z])\s*\|')
+    } | Where-Object { $_.Success } | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    foreach ($childSlug in $childSlugs) {
+        $childDir = Join-Path $root "..\$childSlug"
+        if (-not (Test-Path -LiteralPath $childDir -PathType Container)) {
+            $warnings += "Child feature directory is missing: $childSlug"
+        }
+    }
+}
+
+if ($spec -match '(?m)^- \[ \] OQ-') { $warnings += "Spec has unresolved open questions" }
+
+$e2ePath = Join-Path $root "e2e.md"
+if (Test-Path -LiteralPath $e2ePath -PathType Leaf) {
+    $e2e = Get-Content -LiteralPath $e2ePath -Raw -Encoding UTF8
+    if ($e2e -notmatch "P0") { $warnings += "E2E smoke file has no P0 scenario" }
+}
+
+# --- end 1.7 additions ---
 
 if ([string]::IsNullOrWhiteSpace($BaseRef)) {
     $warnings += "BaseRef not supplied; code-to-Spec drift check was not run"

@@ -1,32 +1,36 @@
 ---
 name: backend-feature-spec
-version: 0.3.0
-description: 为后端需求创建 docs/features/<slug> 规格工件。用户说 PRD 拆解、需求拆解、spec、propose、先写规格时触发。
+version: 0.4.0
+description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求清单逐条对照、大需求拆子特性、强制接口行为深度和实现落点追溯。用户说 PRD 拆解、需求拆解、epic、spec、propose、先写规格时触发。
 ---
 
 # Backend Feature Spec
 
+写码前落盘规格：需求抽全、归属建好、落点可追溯。禁止 FR 无归属，禁止空壳子规格，禁止需求只留在聊天里。
+
 ## 流程
 
-1. 有 PRD 时先完整读取 PRD 原文，把 PRD 链接或归档路径登记为 `prd_ref`；无 PRD 时以 `discovery.md` 或需求基线为输入，`prd_ref` 写 N/A。
-2. 根据用户需求生成小写短横线 `<slug>`。
-3. 复制 `docs/features/_template/` 到 `docs/features/<slug>/`。
-4. 更新 `proposal.md`、`spec.md`、`status.yaml`，`proposal.md` 背景写明 `prd_ref`。
-5. 在 `spec.md` 中填写 Problem Statement、Success Metrics、User Stories、Acceptance Criteria、Non-Goals 和 Constraints。
-6. 逐条对照 PRD 拆解：每条 PRD 条目要么映射到功能需求或验收场景，要么显式写入 Non-Goals；不允许静默丢弃或自行扩张范围。
-7. 为每条成功指标使用 `SM-xxx` 编号，为每条验收标准使用唯一的 `AC-xxx` 编号，并写明验证证据。
-8. 明确需求是否影响外部接口契约。
-9. 按目标清晰度、路径清晰度和风险，将任务建议路由为 `SYSTEM`、`AI` 或 `HUMAN`。
-10. 涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。执行主体不替代最终人工责任人。
+1. 材料清点：确认 PRD、原型、接口文档、会议纪要等输入；PRD 原文归档到特性目录（如 `prd-v1.0.md`）或登记 `prd_ref` 链接，两者必须至少其一。
+2. 判定特性规模：可拆成多个可独立交付的子特性（多接口组、多模块、多消费端）时走 epic 拆子；单一交付物走单特性。
+3. epic 拆子：在父特性目录创建 `child-features.md`（子列表、依赖边、共享资产、建议实现顺序），为每个子特性建立独立目录并对其执行步骤 4-8；禁止空壳子 spec。
+4. 逐条抽取 `requirements-inventory.md`：FR 总表（陈述、来源章节、接口、状态场景、归属、缺料）、澄清与口径变更、覆盖率；未归属必须为 0，Out 必须有理由，量化口径原样保留。
+5. 复制 `docs/features/_template/` 到特性目录，填写 `proposal.md`、`spec.md`、`status.yaml`，`proposal.md` 背景写明 `prd_ref`。
+6. spec 强制深度：接口行为表（触发、行为、结果与限制，异常/空值/防重必须落行）、状态与流转、调用与依赖、验收场景、`AC-xxx`/`SM-xxx` 编号、待确认 `OQ-xxx`、决策记录。
+7. 生成 `source-inventory.md`：每条 FR 落到 spec 落点、task 和实现落点；实现落点未分析时可先写"待分析"，结果标 `pending`。
+8. 编写 `e2e.md`：P0 验收冒烟场景与不在范围声明。
+9. 明确需求是否影响外部接口契约；涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。
+10. 运行 `feature-analyze`，CRITICAL 为 0 才允许进入实现。
 
-## Spec 迭代门禁
+## 规格深度门禁
 
+- inventory 覆盖率"未归属"大于 0 时禁止标记 `ready`。
+- `source-inventory.md` 的 `pending` 未清零前，`status.yaml` 不得标记 `ready`。
+- 待确认高严重度 `OQ` 未解决时，登记人工门禁，不允许用临时假设代替真实口径。
 - Plan 发现 Spec 未声明的边界、接口、数据表、依赖或权限行为时，先回写 Spec，再重新检查 Plan。
-- `tasks.md` 每项任务必须填写 `spec_refs`、`deliverable` 和 `verification`。
-- `verify.md` 必须逐条回填 `AC-xxx` / `SM-xxx` 的验证结果和证据。
+- `tasks.md` 每项任务必须填写 `spec_refs`、`deliverable` 和 `verification`；`verify.md` 必须逐条回填 `AC-xxx` / `SM-xxx` 的验证结果和证据。
 - `feature-analyze` 通过后才允许进入实现；实现中修改 FR、验收标准或约束时必须重新分析。
 - L0/L1 轻量变更不触发本 Skill，按 `change-route` 处理。
 
 ## 交付要求
 
-回复 feature 目录、需求范围、PRD 对照结论（已映射与进入 Non-Goals 的条目数）、待分析仓库和下一步 `【analyze】<slug>`。
+回复特性目录、子特性拆分结论（如有）、inventory 覆盖率（总数、归属、Out、未归属）、待确认 OQ 数量、待分析仓库和下一步 `【analyze】<slug>`。
