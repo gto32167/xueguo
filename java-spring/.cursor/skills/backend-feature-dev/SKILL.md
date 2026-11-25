@@ -1,0 +1,85 @@
+---
+name: backend-feature-dev
+version: 1.0.0
+description: 后端新功能主工作流，把任务登记、规格门禁、影响面与字段链路、对照同模块实现和验收收口编排成一条链。用户说【新建】、按规格实现、实现后端功能、开发这个需求时触发。一次一个特性目录，只服务 L2/L3。
+---
+
+# Backend Feature Dev
+
+> **管控力度：** 严 | **规范：** [conventions](../shared/conventions.md) | **边界：** [boundaries](../shared/boundaries-baseline.md)
+
+本 Skill 是 L2/L3 新功能的主入口：spec → analyze → impact → contract → implement → verify → finish 编排为一页流程。原阶段 Skill 保留为各步的深度参考，按需 Read，不再逐个切换。
+
+## 何时使用
+
+- 用户说【新建】、按规格实现、实现后端功能。
+- 一个可独立交付的后端能力：一个接口，或一组紧密配套的变更。
+
+## 何时不用
+
+| 用户意图 | 改用 |
+|---|---|
+| 只写规格 / 先出方案 / PRD 拆解 | [backend-feature-spec](../backend-feature-spec/SKILL.md) |
+| 不确定变更级别 / 小 BUG 轻量流程 | [change-route](../change-route/SKILL.md) |
+| 已有接口加字段、参数、分支 | [incremental-feature](../incremental-feature/SKILL.md) |
+| 报错 / NPE / 字段返回 null | [bug-probe](../bug-probe/SKILL.md) |
+| 只做验收 | [feature-verify](../feature-verify/SKILL.md) |
+| 写交付说明 / PR | [feature-finish](../feature-finish/SKILL.md) |
+| 同步网关 Apifox 文档 | [gw-contract-docgen](../gw-contract-docgen/SKILL.md) |
+| 扫描项目约定 | [project-bootstrap](../project-bootstrap/SKILL.md) |
+
+## 流程
+
+按以下顺序执行，不要跳步。
+
+```text
+⓪ 项目约定 → ① 任务登记与路由 → ② 规格与门禁
+→ ③ 影响面与字段链路 → ④ 对照同模块实现 + 质量门 → ⑤ 验收收口
+```
+
+| 场景 | 从哪步 |
+|---|---|
+| 全新特性 | ⓪ → ① → ② → ③④⑤ |
+| 规格已 ready | ① → ③④⑤（analyze 未过则先补 ②） |
+| 用户只要规格 | 不走本 Skill，改用 backend-feature-spec |
+
+1. **⓪ 项目约定**：业务仓缺 `.cursor/project-conventions.md` 时，先问是否执行 [project-bootstrap](../project-bootstrap/SKILL.md)；拒绝扫描且不手补则对照同模块现有代码。禁止用空模板充数。
+2. **① 任务登记与路由**：`xueguo.ps1 -Command new -TaskId <id> -Title "<标题>" -ChangeLevel L2/L3`，然后 `advance`（见步骤 ② 末尾；级别未定先走 [change-route](../change-route/SKILL.md)）。L0/L1 变更由 [incremental-feature](../incremental-feature/SKILL.md) 承接，本 Skill 只服务 L2/L3。
+3. **② 规格与门禁**：执行 [backend-feature-spec](../backend-feature-spec/SKILL.md) 产出 `docs/features/<slug>/`，再执行 [feature-analyze](../feature-analyze/SKILL.md)；CRITICAL 大于 0 禁止进入写码。随后执行：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
+     -Command advance -TaskFile tasks/TASK-<id>.yaml -FeatureRoot docs/features/<slug>
+   ```
+
+   `advance` 会连续完成 spec-ready → check（Feature 门禁）→ start，停在 IMPLEMENTING。
+4. **③ 影响面与字段链路**：按 [impact-analyze](../impact-analyze/SKILL.md) 更新 `impact.md`（落仓、入口接口、调用链、消费者）；涉及契约字段时按 [contract-change](../contract-change/SKILL.md) 更新 `contracts.md` 与 `field-map.md`。design 必须写明 3~5 个同模块对照入口，或 `N/A - 新建` 加同类接口路径；无对照入口禁止全库漫游。按 [rules-activation](../shared/rules-activation.md) 预加载规范。结构变更（SQL/ES/MQ/RPC）在此停手出脚本。
+5. **④ 实现**：按 [domain-feature-dev](../domain-feature-dev/SKILL.md) 对照同模块填肉，顺序强制：**契约 DTO → 读取（Mapper/DO/RPC）→ 实现（Service）→ 网关（gw）**，禁止先写 Service 再补 DTO。写码后立即执行 [quality-gate](../shared/quality-gate.md)（`feature-check.ps1 -BaseRef <实现前提交>`），CRITICAL 只修重跑、最多 2 轮。
+6. **⑤ 验收收口**：执行 [feature-verify](../feature-verify/SKILL.md)——gate-pass 与 AC/SM 证据双过才算 PASS；然后带证据连续收口：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
+     -Command advance -TaskFile tasks/TASK-<id>.yaml -Evidence status/TASK-<id>-test.txt
+   ```
+
+   `advance` 完成 verify → finish 并生成交付报告。最后按 [feature-finish](../feature-finish/SKILL.md) 汇总；有可沉淀结论再走 `【learn】`（workflow-learn）。
+
+## 操作边界
+
+基线见 [boundaries-baseline](../shared/boundaries-baseline.md)，本场景特有：
+
+- ✅ 一次一个特性目录；规格未 ready 不写码；每阶段完成后用 `advance` 推进状态。
+- ⚠️ 结构变更停手等用户执行；网关外部契约变化衔接 [gw-contract-docgen](../gw-contract-docgen/SKILL.md)。
+- 🚫 跳过 analyze 直接写码；一次会话写多个互不相关特性；借实现重写无关接口。
+
+## 交付检查
+
+**汇报内容**：改动仓与模块；特性 slug 与 inventory 覆盖率；各门结果（analyze / feature-check / verify）；是否停在人工边界；编译命令与结果。
+
+**门禁**：
+
+- [ ] `check` 已通过（feature-check CRITICAL = 0）才进入写码
+- [ ] 写码顺序：契约 DTO → 读取 → 实现 → 网关
+- [ ] 对外新字段按 `field-map.md` 全链路核对（没有的层 N/A）
+- [ ] `verify` 有真实证据（Maven 结果或 Evidence 文件）
+- [ ] `finish` 交付报告已生成

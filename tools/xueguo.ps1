@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status")]
+    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance")]
     [string]$Command,
     [string]$TaskFile,
     [string]$TaskId,
@@ -79,6 +79,7 @@ function Get-NextAction([string]$Status) {
         "ANALYZED" { return "Run start before changing business code." }
         "READY_TO_IMPLEMENT" { return "Run start before changing business code." }
         "IMPLEMENTING" { return "Run verify with evidence or explicit Maven arguments." }
+        "VERIFYING" { return "Complete verification evidence, then finish." }
         "VERIFIED" { return "Run finish to generate the delivery summary." }
         "FINISHED" { return "No further workflow action is required." }
         "NEEDS_HUMAN" { return "Record the human decision, then run route again." }
@@ -226,7 +227,7 @@ function Check-Task {
 function Verify-Task {
     $task = Read-Task
     if ($task.Status -notin @("IMPLEMENTING", "VERIFYING")) { throw "Task must be IMPLEMENTING or VERIFYING before verify; actual status: $($task.Status)" }
-    Write-Task $task.Path (Set-TaskStatus $task.Content "VERIFYING" (Get-NextAction "IMPLEMENTING"))
+    Write-Task $task.Path (Set-TaskStatus $task.Content "VERIFYING" (Get-NextAction "VERIFYING"))
     $ranMaven = Invoke-MavenVerification
     if (-not $ranMaven) {
         if ([string]::IsNullOrWhiteSpace($Evidence)) { throw "Provide Evidence or RepositoryPath with MavenArgs for verification." }
@@ -262,6 +263,41 @@ The workflow runner observed a VERIFIED task state. Review changed files and rem
     Write-Output "Delivery report: $reportPath"
 }
 
+function Invoke-Advance {
+    for ($step = 0; $step -lt 10; $step++) {
+        $task = Read-Task
+        $status = $task.Status
+        if ($status -eq "DRAFT") { Route-Task; continue }
+        if ($status -eq "ROUTED") {
+            if ($task.ChangeLevel -in @("L2", "L3")) { Mark-SpecReady } else { Check-Task }
+            continue
+        }
+        if ($status -eq "SPEC_READY") { Check-Task; continue }
+        if ($status -in @("READY_TO_IMPLEMENT", "ANALYZED")) {
+            Start-Task
+            Write-Output "Advance stopped at IMPLEMENTING: complete the implementation, then run advance again."
+            return
+        }
+        if ($status -eq "IMPLEMENTING") {
+            $hasMaven = (-not [string]::IsNullOrWhiteSpace($RepositoryPath)) -and ($MavenArgs.Count -gt 0)
+            $hasEvidence = -not [string]::IsNullOrWhiteSpace($Evidence)
+            if ($hasMaven -or $hasEvidence) { Verify-Task; continue }
+            Write-Output "Advance stopped at IMPLEMENTING: finish the implementation first."
+            Write-Output "For verification, run advance again with -Evidence <file>, or -RepositoryPath <repo> -MavenArgs @(...)."
+            return
+        }
+        if ($status -eq "VERIFYING") { Verify-Task; continue }
+        if ($status -eq "VERIFIED") { Finish-Task; return }
+        if ($status -eq "FINISHED") { Write-Output "Task $($task.TaskId) is already FINISHED."; return }
+        if ($status -in @("NEEDS_HUMAN", "BLOCKED")) {
+            Write-Output "Task $($task.TaskId) is ${status}: $(Get-NextAction $status)"
+            return
+        }
+        throw "Advance cannot proceed from status $status."
+    }
+    throw "Advance exceeded the maximum number of state transitions; inspect the task with -Command status."
+}
+
 switch ($Command) {
     "new" { New-Task }
     "route" { Route-Task }
@@ -272,4 +308,5 @@ switch ($Command) {
     "start" { Start-Task }
     "verify" { Verify-Task }
     "finish" { Finish-Task }
+    "advance" { Invoke-Advance }
 }

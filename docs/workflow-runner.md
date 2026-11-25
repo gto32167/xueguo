@@ -33,6 +33,14 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
 powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 -Command route -TaskFile tasks/TASK-1001.yaml
 powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 -Command next -TaskFile tasks/TASK-1001.yaml
 
+# 批处理推进：自动完成 route -> spec-ready -> check -> start，停在需要人或 Agent 的边界
+powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
+  -Command advance -TaskFile tasks/TASK-2001.yaml -FeatureRoot docs/features/order-refund
+
+# 带验证输入时连续推进 verify -> finish
+powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
+  -Command advance -TaskFile tasks/TASK-1001.yaml -Evidence status/TASK-1001-test.txt
+
 # 通过门禁后开始实现
 powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 -Command start -TaskFile tasks/TASK-1001.yaml
 
@@ -49,7 +57,7 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
 # 在指定业务仓执行显式 Maven 验证
 powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
   -Command verify -TaskFile tasks/TASK-2001.yaml `
-  -RepositoryPath E:\qianjinWork\HiStore-order `
+  -RepositoryPath E:\path\to\business-repo `
   -MavenArgs @("-pl", "order-core", "-am", "test")
 
 # 生成收尾报告
@@ -58,6 +66,7 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 -Command fin
 
 ## 门禁规则
 
+- `advance` 复用上述全部规则，只是连续推进：每次状态合法才继续，遇到非法状态或门禁失败即停止；在 `IMPLEMENTING`（等待实现完成）和缺验证输入时停并列出所需参数。
 - `start` 只接受 `READY_TO_IMPLEMENT` 或 `ANALYZED`。
 - L2/L3 必须先通过 `spec-ready`，确认 `spec.md`、`tasks.md` 和 `verify.md` 存在。
 - L2/L3 的 `check` 必须通过 `.cursor/skills/scripts/feature-check.ps1`。

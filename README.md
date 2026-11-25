@@ -10,7 +10,15 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.7.0** | **1.7.0** | 2026-11-14 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.8.0** | **1.8.0** | 2026-11-25 | [CHANGELOG.md](CHANGELOG.md) |
+
+1.8 借鉴 java-agent-workflow 的效率机制，把"流程正确"升级为"执行提速"：
+
+- 新增 `backend-feature-dev` 主工作流 Skill：L2/L3 新功能从任务登记、规格门禁、影响面与字段链路到对照同模块实现、验收收口一条链；原 `impact-analyze`、`contract-change`、`domain-feature-dev` 保留为各阶段深度参考，主链 Skill 切换从约 7 次降到 1 个入口。
+- 新增 `incremental-feature` 增量直通车：已有接口加字段走最小 diff 旁路，映射 L0/L1 直通状态线；改可观察行为必须先回写 spec。
+- `xueguo.ps1` 新增 `advance` 批处理命令：自动推进 route → spec-ready → check → start，停在需要人或 Agent 工作的边界；带证据时连续完成 verify → finish，L2/L3 全程编排器调用从约 7 次降到约 3 次。
+- 新增 `shared/` 公共引用层（编写元规范、边界基线、规范预加载、质量门、命令速查），14 个 Skill 全量升 stable/1.0.0，统一补齐路由表和门禁命令。
+- 框架内核去业务化：清理 HiStore 等业务仓写死引用，仓库职责改为 project-conventions 登记制。
 
 1.7 借鉴细粒度规格实践，把"写码前把需求抽全、落点可追溯"变成机械可查的门禁：
 
@@ -174,6 +182,8 @@ Agent 也可以使用以下入口话术：
 【PRD拆解】读取 PRD 原文并拆解为 Feature Spec 规格工件，登记 PRD 来源
 【需求发现】整理客户问题和目标，不急着写代码
 【需求基线】确认当前有效版本
+【新建】L2/L3 新功能主工作流：任务登记、规格门禁、影响面与字段链路、对照同模块实现、验收收口一条链
+【增量】已有接口加字段/参数的最小 diff 旁路；改可观察行为先回写 spec
 【BUG验证】读取 BUG 与本地规格文档，token 可用时先用接口探针复现，再制定验证层级 L1-L5 计划
 【并行协调】登记冲突范围和发布边界
 【verify】执行当前任务的最小可信验证
@@ -193,7 +203,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.7.0
+PASS: Xueguo Framework 1.8.0
 ```
 
 ## 开源协议

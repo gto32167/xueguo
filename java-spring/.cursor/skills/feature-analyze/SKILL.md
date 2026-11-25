@@ -1,14 +1,24 @@
 ---
 name: feature-analyze
-version: 0.2.0
+version: 1.0.0
 description: 在实现前检查 Spec、需求清单、追溯清单、Plan、Tasks、Verify 和 Constitution 的一致性，发现 Spec 漂移、FR 无归属、漏实现和未覆盖验收标准。用户说 analyze、Spec 评审或 ready 前触发。
 ---
 
 # Feature Analyze
 
+> **管控力度：** 严 | **规范：** [conventions](../shared/conventions.md) | **边界：** [boundaries](../shared/boundaries-baseline.md)
+
 ## 适用范围
 
 适用于 L2/L3 Feature。L0/L1 小修复走 `change-route`，不要求创建完整 Feature 工件。
+
+## 何时不用
+
+| 用户意图 | 改用 |
+|---|---|
+| 尚未产出规格 | [backend-feature-spec](../backend-feature-spec/SKILL.md) |
+| 分析影响的仓库和模块落点 | [impact-analyze](../impact-analyze/SKILL.md) |
+| 实现后的验收 | [feature-verify](../feature-verify/SKILL.md) |
 
 ## 必读工件
 
@@ -57,7 +67,7 @@ description: 在实现前检查 Spec、需求清单、追溯清单、Plan、Task
 
 CRITICAL 大于 0 时禁止将 `status.yaml` 标记为 `ready`，也禁止开始实现。
 
-## 自动检查
+## 自动检查（人工矩阵之外的确定性门）
 
 在业务仓执行：
 
@@ -65,4 +75,4 @@ CRITICAL 大于 0 时禁止将 `status.yaml` 标记为 `ready`，也禁止开始
 powershell -ExecutionPolicy Bypass -File .cursor/skills/scripts/feature-check.ps1 -FeatureRoot docs/features/<slug> -BaseRef <实现前基线提交>
 ```
 
-未提供 `-BaseRef` 时，脚本只检查文档映射和必填结构；提供基线提交后，还会检查 Java、POM、SQL 和应用配置发生变化时是否同步更新对应 Feature Spec。脚本不替代代码 Review、测试或人工决策。
+未提供 `-BaseRef` 时，脚本只检查文档映射和必填结构；提供基线提交后，还会检查 Java、POM、SQL 和应用配置发生变化时是否同步更新对应 Feature Spec。**CLI PASS ≠ 人工矩阵 PASS**，两者都过才算 analyze 通过。脚本不替代代码 Review、测试或人工决策。

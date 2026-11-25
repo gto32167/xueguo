@@ -1,0 +1,32 @@
+# 质量门（写码后，内部规范）
+
+本文件不是 Skill，没有触发话术。由实现类 Skill（backend-feature-dev、incremental-feature）在写码后立即执行，不等用户要求。
+
+## 何时跑
+
+| 场景 | 接入点 |
+|---|---|
+| L2/L3 按规格实现完成 | `feature-check.ps1`（带 `-BaseRef`）+ 业务仓编译 |
+| L0/L1 增量或修复完成 | 受影响模块最小编译；有相关 slug 时补 `feature-check.ps1` |
+| 重跑 | 每次修改代码后重跑，不得沿用上一轮结果 |
+
+## 命令
+
+在业务仓执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .cursor/skills/scripts/feature-check.ps1 -FeatureRoot docs/features/<slug> -BaseRef <实现前提交>
+```
+
+未提供 `-BaseRef` 时只检查文档映射和必填结构；提供基线提交后，还会检查代码变了而 Spec 没变的情况。
+
+## 失败循环（最多 2 轮）
+
+1. FAIL 时只修 CRITICAL 项，禁止顺手重构无关代码。
+2. 修改后重跑本命令。
+3. 仍 FAIL 则停手，把 CRITICAL 清单交给用户，禁止自填 PASS 或降级为 WARNING。
+
+## 红线
+
+- **CLI PASS ≠ 规格举证。** gate-pass 只证明文档映射和结构完整；`AC-xxx`/`SM-xxx` 的行为证据由 `feature-verify` 对照规格逐条举证，两者都过才算验收 PASS。
+- 本门禁不替代代码 Review、测试执行和人工决策。

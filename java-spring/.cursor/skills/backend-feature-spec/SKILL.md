@@ -1,12 +1,22 @@
 ---
 name: backend-feature-spec
-version: 0.4.0
+version: 1.0.0
 description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求清单逐条对照、大需求拆子特性、强制接口行为深度和实现落点追溯。用户说 PRD 拆解、需求拆解、epic、spec、propose、先写规格时触发。
 ---
 
 # Backend Feature Spec
 
+> **管控力度：** 严 | **规范：** [conventions](../shared/conventions.md) | **边界：** [boundaries](../shared/boundaries-baseline.md)
+
 写码前落盘规格：需求抽全、归属建好、落点可追溯。禁止 FR 无归属，禁止空壳子规格，禁止需求只留在聊天里。
+
+## 何时不用
+
+| 用户意图 | 改用 |
+|---|---|
+| 按已有规格实现代码 | [backend-feature-dev](../backend-feature-dev/SKILL.md) |
+| 已有接口加字段、参数 | [incremental-feature](../incremental-feature/SKILL.md) |
+| 不确定变更级别 | [change-route](../change-route/SKILL.md) |
 
 ## 流程
 
@@ -19,7 +29,7 @@ description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求�
 7. 生成 `source-inventory.md`：每条 FR 落到 spec 落点、task 和实现落点；实现落点未分析时可先写"待分析"，结果标 `pending`。
 8. 编写 `e2e.md`：P0 验收冒烟场景与不在范围声明。
 9. 明确需求是否影响外部接口契约；涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。
-10. 运行 `feature-analyze`，CRITICAL 为 0 才允许进入实现。
+10. 运行 [feature-analyze](../feature-analyze/SKILL.md)，CRITICAL 为 0 才允许进入实现；随后用 `xueguo.ps1 advance` 推进任务状态（见 [toolbox](../shared/toolbox.md)）。
 
 ## 规格深度门禁
 
@@ -31,6 +41,11 @@ description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求�
 - `feature-analyze` 通过后才允许进入实现；实现中修改 FR、验收标准或约束时必须重新分析。
 - L0/L1 轻量变更不触发本 Skill，按 `change-route` 处理。
 
-## 交付要求
+## 交付检查
 
 回复特性目录、子特性拆分结论（如有）、inventory 覆盖率（总数、归属、Out、未归属）、待确认 OQ 数量、待分析仓库和下一步 `【analyze】<slug>`。
+
+- [ ] PRD 原文或 `prd_ref` 已登记
+- [ ] inventory 未归属 = 0，Out 均有理由
+- [ ] `source-inventory.md` 已生成（`pending` 允许，`ready` 前必须清零）
+- [ ] feature-analyze 已执行且 CRITICAL = 0

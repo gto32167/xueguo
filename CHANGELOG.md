@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 - 2026-11-25
+
+- 借鉴 java-agent-workflow 的效率机制，聚焦"执行提速"：主入口一条链、薄 Skill 增重为可执行清单、编排器批处理推进。
+- 新增 `backend-feature-dev` 主工作流 Skill（1.0.0）：L2/L3 新功能从任务登记、规格门禁、影响面与字段链路到对照同模块实现、验收收口编排为一页编号流程；原 `impact-analyze`、`contract-change`、`domain-feature-dev` 保留为各阶段深度参考，主链 Skill 切换从约 7 次降到 1 个入口。
+- 新增 `incremental-feature` 增量直通车 Skill（1.0.0）：已有接口加字段/参数走最小 diff 旁路，映射 L0/L1 直通线（DRAFT → READY_TO_IMPLEMENT）；三档分流判定"改可观察行为必须先回写 spec"，迷你清单 INC-N 留痕。
+- `xueguo.ps1` 新增 `advance` 批处理命令：自动完成 route → spec-ready → check → start，停在需要人或 Agent 工作的边界；带 `-Evidence` 或 `-RepositoryPath -MavenArgs` 时连续推进 verify → finish。L2/L3 全程编排器调用从约 7 次降到约 3 次。
+- 新增 `shared/` 公共引用层：`conventions.md`（Skill 编写元规范与 manifest 同步强制）、`boundaries-baseline.md`（操作边界基线 ✅⚠️🚫）、`rules-activation.md`（写码前规范预加载表）、`quality-gate.md`（写码后确定性门禁与"CLI PASS ≠ 规格举证"红线）、`toolbox.md`（命令速查）。
+- 14 个 Skill 全部从 draft/0.x 升级为 stable/1.0.0：统一补齐管控力度标注、"何时不用"路由表和具体门禁命令；修正 manifest 与 frontmatter 的 4 处历史版本不一致（project-bootstrap、impact-analyze、feature-verify、feature-finish）。
+- 框架内核去业务化：清理 `HiStore-gw` 等业务仓写死引用，涉及 `java-spring/docs/constitution.md`（仓库职责表改为 project-conventions 登记制）、`docs/features/_template/impact.md`（占位模板）、`多仓领域落点规范.mdc`、`网关聚合与Apifox规范.mdc`（globs 泛化为 `**/*-gw/**`）、`Maven验证规范.mdc` 及 `gw-contract-docgen`、`contract-change`、`domain-feature-dev` 相关表述。
+- 文档同步：`docs/workflow-runner.md` 补 advance 命令与通用示例路径，`docs/backend-golden-path.md` 黄金路径改为主工作流一条链，`skills/README.md` 路由表加入两个新 Skill 与 shared 索引。
+
 ## 1.7.0 - 2026-11-14
 
 - 借鉴 fe-agent-workflow 的细粒度规格实践，升级规格拆解体系，目标是机械可查地防止漏需求、漏实现。

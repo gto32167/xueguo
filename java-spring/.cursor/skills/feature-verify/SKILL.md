@@ -1,10 +1,22 @@
 ---
 name: feature-verify
-version: 0.2.0
-description: 按变更级别执行后端最小充分验收；L2/L3 补充字段链路、编译、测试和文档检查。用户说 verify、验收、编译测试时触发。
+version: 1.0.0
+description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM 规格举证双过才算 PASS。用户说 verify、验收、编译测试时触发。
 ---
 
 # Feature Verify
+
+> **管控力度：** 严 | **规范：** [conventions](../shared/conventions.md) | **边界：** [boundaries](../shared/boundaries-baseline.md)
+
+验收口径：**gate-pass ≠ 需求做对**。门禁过只证明结构与映射完整，每条 AC/SM 还要有行为证据，两层都过才算 PASS。
+
+## 何时不用
+
+| 用户意图 | 改用 |
+|---|---|
+| 写码前的一致性检查 | [feature-analyze](../feature-analyze/SKILL.md) |
+| 写码后的确定性门禁执行 | [quality-gate](../shared/quality-gate.md)（内部规范） |
+| 交付说明与 PR | [feature-finish](../feature-finish/SKILL.md) |
 
 ## 先选验证深度
 
@@ -13,12 +25,12 @@ description: 按变更级别执行后端最小充分验收；L2/L3 补充字段�
 3. L1 执行复现对应的回归测试和受影响模块编译或测试。
 4. L2/L3 执行下列完整验证清单，并按需求补充契约、环境和发布验证。
 
-## 完整路径必做
+## 完整路径必做（L2/L3）
 
-1. 对照 `field-map.md` 核对字段链路。
+1. 对照 `field-map.md` 核对字段链路（`.cursor/rules/字段链路核对规范.mdc`，没有的层 N/A）。
 2. 检查 Apifox 文档是否同步或说明无需同步原因。
 3. 查找适用的项目验证配方；若为 `CANDIDATE`，先核对其适用范围和证据。
-4. 进入具体子仓执行 Maven 编译或测试。
+4. 进入具体子仓执行 Maven 编译或测试（命令见下）。
 5. 搜索乱码、替代符和连续问号。
 6. 记录本次验证是否形成新的验证配方候选，但不得因一次通过自动标记为 `VERIFIED`。
 7. 逐条回填 `spec.md` 中的 `AC-xxx` / `SM-xxx`，每条记录验证结果、证据和未验证风险。
@@ -30,7 +42,25 @@ description: 按变更级别执行后端最小充分验收；L2/L3 补充字段�
 - 单模块编译：`mvn -pl <module-name> -am -DskipTests compile`
 - 单模块测试：`mvn -pl <module-name> -am test`
 - 仓级编译：`mvn -DskipTests compile`
+- 编排器收口：`xueguo.ps1 advance -TaskFile tasks/TASK-<id>.yaml -Evidence <文件>` 或 `-RepositoryPath <仓> -MavenArgs @(...)`（见 [toolbox](../shared/toolbox.md)）
+
+## 双层结果判定
+
+| 层 | 含义 |
+|---|---|
+| gate-pass | `feature-check.ps1` 通过；tasks 勾完；无未修复 CRITICAL |
+| spec-pass | 每条 AC/SM 有测试命令输出或代码落点证据 |
+
+| 组合 | Verdict |
+|---|---|
+| 双过 | PASS |
+| 仅 gate-pass | GATE-PASS（禁止标记 done，补举证） |
+| 任一层失败 | FAIL |
 
 ## 交付要求
 
 更新 `verify.md`，说明已验证仓库、模块、命令、结果和未验证风险。
+
+- [ ] gate-pass 有 feature-check 输出佐证
+- [ ] spec-pass 每条 AC/SM 有证据，未验证项登记风险
+- [ ] 验证证据已通过编排器 `verify`/`advance` 落进任务卡

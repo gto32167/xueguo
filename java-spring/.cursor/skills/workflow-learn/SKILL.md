@@ -1,14 +1,23 @@
 ---
 name: workflow-learn
-version: 0.1.0
+version: 1.0.0
 description: 从已完成且有验证证据的任务中提炼候选项目记忆、验证配方和工具候选。用户说 learn、复盘沉淀、更新项目记忆时触发。
 ---
 
 # Workflow Learn
 
+> **管控力度：** 中 | **规范：** [conventions](../shared/conventions.md) | **边界：** [boundaries](../shared/boundaries-baseline.md)
+
 ## 定位
 
 本 Skill 只维护项目空间中的轻量知识资产，不修改需求基线，不自动改变业务代码，不把候选知识直接视为事实。
+
+## 何时不用
+
+| 用户意图 | 改用 |
+|---|---|
+| 交付说明整理 | [feature-finish](../feature-finish/SKILL.md) |
+| 需求基线或规格修改 | [backend-feature-spec](../backend-feature-spec/SKILL.md) |
 
 ## 前置条件
 

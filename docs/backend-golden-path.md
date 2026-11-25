@@ -7,10 +7,10 @@
 ## 标准流程
 
 ```text
-bootstrap -> spec（清单/拆子/深度） -> analyze -> contract -> implement -> verify -> finish
+bootstrap -> spec（清单/拆子/深度） -> analyze -> dev（backend-feature-dev 主工作流：contract/implement 内联） -> verify -> finish
 ```
 
-该路径适用于 L2/L3 契约变更，进入实现前先运行 `feature-analyze` 检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 映射。L0/L1 局部修复使用 `docs/change-risk-routing.md` 的轻量路径；一旦发现共享字段、消费者或接口影响，立即升级到本路径。
+该路径适用于 L2/L3 契约变更。1.8 起 `backend-feature-dev` 是主入口，把 contract、implement 编排为内部阶段（原 Skill 保留为深度参考）；进入实现前仍先运行 `feature-analyze` 检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 映射。L0/L1 局部修复由 `incremental-feature` 走 `docs/change-risk-routing.md` 的轻量路径；一旦发现共享字段、消费者或接口影响，立即升级到本路径。
 
 ## 规格工件
 
