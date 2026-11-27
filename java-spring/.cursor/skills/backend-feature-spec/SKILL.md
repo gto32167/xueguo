@@ -1,6 +1,6 @@
 ---
 name: backend-feature-spec
-version: 1.0.0
+version: 1.1.0
 description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求清单逐条对照、大需求拆子特性、强制接口行为深度和实现落点追溯。用户说 PRD 拆解、需求拆解、epic、spec、propose、先写规格时触发。
 ---
 
@@ -30,6 +30,11 @@ description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求�
 8. 编写 `e2e.md`：P0 验收冒烟场景与不在范围声明。
 9. 明确需求是否影响外部接口契约；涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。
 10. 运行 [feature-analyze](../feature-analyze/SKILL.md)，CRITICAL 为 0 才允许进入实现；随后用 `xueguo.ps1 advance` 推进任务状态（见 [toolbox](../shared/toolbox.md)）。
+
+## 并发提示
+
+- 步骤 1 材料清点：PRD、原型、接口文档相互独立，合并为一次批量读取。
+- 步骤 3 epic 拆子：父目录 `child-features.md`（依赖边、共享资产、实现顺序）必须先行落盘；无依赖边且无共享文件的子特性可交子代理并行起草，每个子代理只写自己的子目录；有依赖边或共享资产的子特性按建议顺序串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 规格深度门禁
 

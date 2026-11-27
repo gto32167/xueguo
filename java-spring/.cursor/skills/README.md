@@ -37,6 +37,7 @@
 | `boundaries-baseline.md` | 操作边界基线（✅⚠️🚫） |
 | `rules-activation.md` | 写码前规范预加载表 |
 | `quality-gate.md` | 写码后确定性门禁 |
+| `parallel-playbook.md` | 会话内并发执行剧本（配合内核规则 `并发执行规范.mdc`） |
 | `toolbox.md` | 编排器与脚本命令速查 |
 
 ## 质量红线

@@ -1,6 +1,6 @@
 ---
 name: project-bootstrap
-version: 1.0.0
+version: 1.1.0
 description: 扫描 Java Spring 多模块后端项目约定，生成 .cursor/project-conventions.md。用户说 bootstrap、扫描项目约定、对齐项目配置时触发。
 ---
 
@@ -23,6 +23,10 @@ description: 扫描 Java Spring 多模块后端项目约定，生成 .cursor/pro
 4. 读取 `.agent-workflow/config.yaml`；如果配置了项目空间，加载 `status/project-status.yaml` 和与当前任务相关的 `memory/` 索引。
 5. 项目记忆按状态使用：`VERIFIED` 可作为已验证上下文，`CANDIDATE` 只能作为待核对线索，`DEPRECATED` 不得继续采用。
 6. 生成或更新 `.cursor/project-conventions.md`，保留项目已确认的专属约定；仓库职责、文档目录等项目专属事实登记在这里，不写进框架内核。
+
+## 并发提示
+
+流程 2~3 的 pom、启动类、application.yml、模块目录清单相互独立，合并为一次批量读取；多模块项目按模块并行清点。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 输出结构
 

@@ -1,6 +1,6 @@
 ---
 name: bug-probe
-version: 1.0.0
+version: 1.1.0
 description: BUG 修复阶段读取本地规格并用真实接口复现和验证：对照 AC 确认预期行为、拿 token 打接口、比对前端必填字段、修复后重放回归。用户说 BUG 修复、复现、接口验证、字段返回 null 时触发。
 ---
 
@@ -36,6 +36,10 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\scripts\api-probe.ps1 `
 6. 用探针结论和规格对照收敛根因，再做源码修复；修复不得违反现行 `AC-xxx`，源码推断与接口返回冲突时，以接口返回为准重新定位。
 7. 修复后重放同一探针文件，输出 `-probe-after.md` 证据，对比前后响应确认修复生效；规格判定为过时的，先更新 Spec 再收尾。
 8. 回填 BUG 卡 `api_probe` 段：`reproduced: API_REPRODUCED`、`verified_after_fix: API_VERIFIED`，探针证据文件作为编排器 `verify`/`advance -Evidence` 的证据（命令见 [toolbox](../shared/toolbox.md)）。
+
+## 并发提示
+
+步骤 1~2 的 BUG 卡、环境租约、规格目录检索、前端必填字段提取相互独立，合并为一次批量读取；多个独立只读探针场景可并行执行。探针 before 与 after 重放、修复提交串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 降级路径（静态分析）
 

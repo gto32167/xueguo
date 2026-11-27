@@ -1,6 +1,6 @@
 ---
 name: contract-change
-version: 1.0.0
+version: 1.1.0
 description: 设计 DTO、Feign、Thrift、网关 gw、Apifox 的字段链路。用户说 contract、字段、DTO、接口变更时触发。
 ---
 
@@ -27,6 +27,10 @@ description: 设计 DTO、Feign、Thrift、网关 gw、Apifox 的字段链路。
 ## 字段链路
 
 必须覆盖数据源、领域对象、服务响应、网关响应和 Apifox 文档；逐层核对以 `.cursor/rules/字段链路核对规范.mdc` 为准，没有的层写 N/A。
+
+## 并发提示
+
+步骤 2 的字段、DTO、Feign、Thrift、网关对象检索相互独立，合并为一次批量调用；`contracts.md` 与 `field-map.md` 的写入串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 门禁
 

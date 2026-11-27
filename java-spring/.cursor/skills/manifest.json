@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "platform": "java-spring",
-  "kernelVersion": "1.8.0",
-  "bundleVersion": "1.8.0",
-  "updatedAt": "2026-11-25",
+  "kernelVersion": "1.9.0",
+  "bundleVersion": "1.9.0",
+  "updatedAt": "2026-11-27",
   "skills": [
     {
       "name": "project-bootstrap",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "infra",
       "status": "stable",
       "description": "扫描 Java Spring 多模块后端项目约定，生成 project-conventions。用户说 bootstrap、扫描项目约定时触发。",
@@ -15,7 +15,7 @@
     },
     {
       "name": "backend-feature-spec",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "workflow",
       "status": "stable",
       "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。用户说 PRD 拆解、spec、先写规格时触发。",
@@ -68,7 +68,7 @@
     },
     {
       "name": "impact-analyze",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "workflow",
       "status": "stable",
       "description": "分析后端需求影响仓库、模块、接口和消费者。用户说影响分析、落仓分析时触发。",
@@ -78,7 +78,7 @@
     },
     {
       "name": "contract-change",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "workflow",
       "status": "stable",
       "description": "设计 DTO、Feign、Thrift、网关 gw、Apifox 字段链路。用户说 contract、字段、DTO、接口变更时触发。",
@@ -108,7 +108,7 @@
     },
     {
       "name": "feature-verify",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "quality",
       "status": "stable",
       "description": "按变更级别执行后端最小充分验收；gate-pass 与 AC/SM 规格举证双过才算 PASS。用户说 verify、验收时触发。",
@@ -118,7 +118,7 @@
     },
     {
       "name": "bug-probe",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "quality",
       "status": "stable",
       "description": "BUG 修复阶段读取本地规格并以 AC 为预期基准，用真实接口复现和验证：接口探针、前端必填字段比对、修复后重放回归。用户说 BUG 修复、复现、字段返回 null 时触发。",

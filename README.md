@@ -10,7 +10,13 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.8.0** | **1.8.0** | 2026-11-25 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.9.0** | **1.9.0** | 2026-11-27 | [CHANGELOG.md](CHANGELOG.md) |
+
+1.9 引入会话内并发执行体系，在流程提速之上进一步压缩单步等待：
+
+- 新增 `并发执行规范.mdc` 内核规则与 `shared/parallel-playbook.md` 阶段剧本：独立读操作合并批量调用、只读分析扇出子代理（epic 子规格起草、跨仓影响面、验证取证）、独立子特性受控并行写（冲突 GREEN 登记）。
+- 五条串行红线写死：状态机推进、字段链路实现顺序、门禁时点、同文件写、人工停手点；门禁判定与收口始终由主会话负责。
+- 六个 Skill 补充阶段并发提示并升级 1.1.0；宿主不支持并发时自动退回串行，不视为违规。
 
 1.8 借鉴 java-agent-workflow 的效率机制，把"流程正确"升级为"执行提速"：
 
@@ -203,7 +209,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.8.0
+PASS: Xueguo Framework 1.9.0
 ```
 
 ## 开源协议

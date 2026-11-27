@@ -1,6 +1,6 @@
 ---
 name: feature-verify
-version: 1.0.0
+version: 1.1.0
 description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM 规格举证双过才算 PASS。用户说 verify、验收、编译测试时触发。
 ---
 
@@ -43,6 +43,10 @@ description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM
 - 单模块测试：`mvn -pl <module-name> -am test`
 - 仓级编译：`mvn -DskipTests compile`
 - 编排器收口：`xueguo.ps1 advance -TaskFile tasks/TASK-<id>.yaml -Evidence <文件>` 或 `-RepositoryPath <仓> -MavenArgs @(...)`（见 [toolbox](../shared/toolbox.md)）
+
+## 并发提示
+
+只读证据收集可扇出：字段链路核对、Apifox 同步检查、代码落点搜索相互独立，可并行取证；多个独立只读探针场景可并行执行。Maven 编译测试、`verify.md` 回填、门禁与编排器推进串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 双层结果判定
 

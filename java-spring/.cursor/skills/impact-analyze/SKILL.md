@@ -1,6 +1,6 @@
 ---
 name: impact-analyze
-version: 1.0.0
+version: 1.1.0
 description: 分析后端需求影响的仓库、模块、接口和消费者，产出落仓与调用链结论。用户说影响分析、落仓分析、影响面时触发。
 ---
 
@@ -34,6 +34,10 @@ description: 分析后端需求影响的仓库、模块、接口和消费者，�
 - 是否已有相似实现可复用（3~5 个对照入口候选）。
 - 哪些步骤可由确定性系统执行，哪些适合 AI 推理，哪些必须人工决策。
 - 使用了哪些项目记忆；候选记忆如何通过代码、测试或人工决策核对。
+
+## 并发提示
+
+需求跨多个仓时，一仓一个子代理并行扫描（只读）；单仓内 Controller、Feign、Service、Mapper 的检索合并为批量调用。`impact.md` 的汇总写入由主会话串行完成。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 门禁
 
