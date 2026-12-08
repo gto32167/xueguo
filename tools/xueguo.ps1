@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance")]
+    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance", "test-cases")]
     [string]$Command,
     [string]$TaskFile,
     [string]$TaskId,
@@ -12,7 +12,8 @@ param(
     [string]$BaseRef = "",
     [string]$RepositoryPath = "",
     [string[]]$MavenArgs = @(),
-    [string]$Evidence = ""
+    [string]$Evidence = "",
+    [switch]$Auto
 )
 
 $ErrorActionPreference = "Stop"
@@ -76,12 +77,13 @@ function Get-NextAction([string]$Status) {
         "DRAFT" { return "Run route to classify and select the minimum workflow." }
         "ROUTED" { return "Create or update the Feature Spec, then run spec-ready." }
         "SPEC_READY" { return "Run check with FeatureRoot before implementation." }
-        "ANALYZED" { return "Run start before changing business code." }
-        "READY_TO_IMPLEMENT" { return "Run start before changing business code." }
+        "ANALYZED" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
+        "READY_TO_IMPLEMENT" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
         "IMPLEMENTING" { return "Run verify with evidence or explicit Maven arguments." }
         "VERIFYING" { return "Complete verification evidence, then finish." }
-        "VERIFIED" { return "Run finish to generate the delivery summary." }
-        "FINISHED" { return "No further workflow action is required." }
+        "VERIFIED" { return "Run finish to generate the delivery summary; or run test-cases to start adversarial test-case execution (interactive confirm)." }
+        "TEST_EXECUTING" { return "Execute adversarial test cases per test-cases.md; report only failures; run verify when done to return to VERIFIED." }
+        "FINISHED" { return "No further workflow action is required. Run test-cases to start adversarial test-case execution if needed." }
         "NEEDS_HUMAN" { return "Record the human decision, then run route again." }
         "BLOCKED" { return "Resolve the blocking issue, then inspect status and route again." }
         default { return "Inspect the task state and choose an explicit next action." }
@@ -215,6 +217,7 @@ function Check-Task {
         if ($task.Status -notin @("DRAFT", "ROUTED", "READY_TO_IMPLEMENT", "IMPLEMENTING")) { throw "L0/L1 check cannot run from status $($task.Status)." }
         Write-Task $task.Path (Set-TaskStatus $task.Content "READY_TO_IMPLEMENT" (Get-NextAction "READY_TO_IMPLEMENT"))
         Write-Output "L0/L1 check passed: full Feature Spec gate is not required."
+        Write-Output "Bloom step (recommended): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
         return
     }
     if ($task.Status -notin @("SPEC_READY", "IMPLEMENTING")) { throw "L2/L3 check requires SPEC_READY or IMPLEMENTING; actual status: $($task.Status)" }
@@ -222,11 +225,12 @@ function Check-Task {
     Invoke-FeatureCheck
     Write-Task $task.Path (Set-TaskStatus $task.Content "ANALYZED" (Get-NextAction "ANALYZED"))
     Write-Output "L2/L3 Feature check passed: task is ANALYZED."
+    Write-Output "Bloom step (recommended): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
 }
 
 function Verify-Task {
     $task = Read-Task
-    if ($task.Status -notin @("IMPLEMENTING", "VERIFYING")) { throw "Task must be IMPLEMENTING or VERIFYING before verify; actual status: $($task.Status)" }
+    if ($task.Status -notin @("IMPLEMENTING", "VERIFYING", "TEST_EXECUTING")) { throw "Task must be IMPLEMENTING or VERIFYING before verify; actual status: $($task.Status)" }
     Write-Task $task.Path (Set-TaskStatus $task.Content "VERIFYING" (Get-NextAction "VERIFYING"))
     $ranMaven = Invoke-MavenVerification
     if (-not $ranMaven) {
@@ -263,8 +267,22 @@ The workflow runner observed a VERIFIED task state. Review changed files and rem
     Write-Output "Delivery report: $reportPath"
 }
 
-function Invoke-Advance {
-    for ($step = 0; $step -lt 10; $step++) {
+function Invoke-TestCases {
+    $task = Read-Task
+    if ($task.Status -notin @("VERIFIED", "FINISHED")) { throw "Task must be VERIFIED or FINISHED before test-cases; actual status: $($task.Status)" }
+    Write-Output "About to start adversarial test-case execution for $($task.TaskId) (status $($task.Status))."
+    Write-Output "Scope: run test cases per test-cases.md (or the feature test-case file); report only failures; fix and re-verify."
+    if (-not $Auto) {
+        # 交互模式：人工确认后发起；非交互场景（会话沟通发起/Bot 自动化）使用 -Auto 跳过询问
+        $answer = Read-Host "Start test-case execution? (y/n)"
+        if ($answer -notmatch '^(y|yes)$') { Write-Output "Cancelled. No state change."; return }
+    }
+    Write-Task $task.Path (Set-TaskStatus $task.Content "TEST_EXECUTING" (Get-NextAction "TEST_EXECUTING"))
+    Write-Output "Task $($task.TaskId) is now TEST_EXECUTING."
+    Write-Output "Execute the test cases and report only failures; when done, run verify with evidence to return to VERIFIED (then finish again if needed)."
+}
+
+function Invoke-Advance {    for ($step = 0; $step -lt 10; $step++) {
         $task = Read-Task
         $status = $task.Status
         if ($status -eq "DRAFT") { Route-Task; continue }
@@ -287,7 +305,11 @@ function Invoke-Advance {
             return
         }
         if ($status -eq "VERIFYING") { Verify-Task; continue }
-        if ($status -eq "VERIFIED") { Finish-Task; return }
+        if ($status -eq "VERIFIED") {
+            Finish-Task
+            Write-Output "Tip: run test-cases to start adversarial test-case execution (D-9 bloom mode) when needed."
+            return
+        }
         if ($status -eq "FINISHED") { Write-Output "Task $($task.TaskId) is already FINISHED."; return }
         if ($status -in @("NEEDS_HUMAN", "BLOCKED")) {
             Write-Output "Task $($task.TaskId) is ${status}: $(Get-NextAction $status)"
@@ -309,4 +331,5 @@ switch ($Command) {
     "verify" { Verify-Task }
     "finish" { Finish-Task }
     "advance" { Invoke-Advance }
+    "test-cases" { Invoke-TestCases }
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.0 - 2026-12-08
+
+- 新增「布隆用例生成」能力纳入框架生命周期（方法论 docs/bloom-testcase-generation.md、模板 templates/tasks/bloom-testcases.md、技能 java-spring/.cursor/skills/bloom-testcase-gen/SKILL.md）：红队视角对抗性用例生成，七维清单（边界爆破/状态机迁移/存量兼容/互斥矩阵/接口对抗/并发脏数据/口径疑点），每条标注疑似盲区，只生成不执行、疑似真缺陷立即上报。
+- xueguo.ps1 状态机扩展：新增 TEST_EXECUTING 状态与 	est-cases 命令——VERIFIED/FINISHED 任务可发起对抗性用例执行（交互确认或 -Auto 会话发起），执行完 erify 回 VERIFIED；dvance 在 VERIFIED 收口时输出 test-cases 提示。
+- xueguo.ps1 生命周期接入布隆建议：check（ANALYZED/READY_TO_IMPLEMENT）与 VERIFIED 收口输出 Bloom step 提示（推荐式不阻塞，向后兼容：存量任务流程不变）。
+- 向后兼容：新状态仅经 test-cases 命令进入，既有状态流与存量任务零影响；upgrade.ps1 分发机制不变。
 ## 1.9.0 - 2026-11-27
 
 - 引入会话内并发执行体系：在 1.8 流程提速之上进一步压缩单步内部等待。框架表达"哪里可并发、哪里必须串行"，实际并发度由宿主能力决定（同轮批量工具调用、子代理扇出），宿主不支持时退回串行不视为违规。
