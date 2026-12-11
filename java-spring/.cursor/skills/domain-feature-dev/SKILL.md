@@ -1,6 +1,6 @@
 ---
 name: domain-feature-dev
-version: 1.0.0
+version: 1.1.0
 description: 按规格对照同模块实现后端领域功能的最小必要改动，是 backend-feature-dev 第 ④ 步的深度参考。用户说对照规格写码、实现领域逻辑时触发。建议经主工作流进入。
 ---
 
@@ -40,7 +40,7 @@ description: 按规格对照同模块实现后端领域功能的最小必要改�
 6. **实现后**：
    - 执行 [quality-gate](../shared/quality-gate.md)：`feature-check.ps1 -FeatureRoot docs/features/<slug> -BaseRef <实现前提交>`（L2/L3），CRITICAL 只修重跑、最多 2 轮。
    - 更新 `tasks.md` 勾选状态和 `verify.md` 证据。
-   - 用 `xueguo.ps1 advance`（带 `-Evidence` 或 `-RepositoryPath -MavenArgs`）完成验证与收口（见 [toolbox](../shared/toolbox.md)）。
+   - 用 `xueguo.ps1 advance` 完成验证与收口：`-Evidence` 只接受工具产出的带证据头证据，或用 `-RepositoryPath -MavenArgs`、`-ScriptPath <验证脚本>` 让编排器自己执行并取证（见 [toolbox](../shared/toolbox.md)）。
 
 ## 交付检查
 

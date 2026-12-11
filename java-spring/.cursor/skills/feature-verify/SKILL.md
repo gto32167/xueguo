@@ -1,6 +1,6 @@
 ---
 name: feature-verify
-version: 1.1.0
+version: 1.2.0
 description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM 规格举证双过才算 PASS。用户说 verify、验收、编译测试时触发。
 ---
 
@@ -33,16 +33,18 @@ description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM
 4. 进入具体子仓执行 Maven 编译或测试（命令见下）。
 5. 搜索乱码、替代符和连续问号。
 6. 记录本次验证是否形成新的验证配方候选，但不得因一次通过自动标记为 `VERIFIED`。
-7. 逐条回填 `spec.md` 中的 `AC-xxx` / `SM-xxx`，每条记录验证结果、证据和未验证风险。
+7. 逐条回填 `spec.md` 中的 `AC-xxx` / `SM-xxx`，每条记录验证结果、证据和未验证风险。结果取值为「通过」「不通过」「未执行」；L2/L3 任务执行 `verify` 时，编排器要求每条验收标准为「通过」且证据栏不为空，证据栏引用的证据文件必须存在且为工具产出的通过证据。
 8. 执行 `e2e.md` 的 P0 验收场景并回填证据；接口探针证据（`API_VERIFIED`）可直接引用到对应场景。
 9. 对照 `docs/constitution.md` 检查领域落点、契约、字段链路、测试、依赖、安全和日志约束。
+10. 登记验收上下文：在 `verify.md` 的验证路由中填写实现上下文和验证上下文，两者不能为空且不能相同。验收应由完成实现之外的会话或只读 Agent 执行；编排器校验的是登记值，真实的分离由执行验收的一方保证。
 
 ## 验证命令选择
 
 - 单模块编译：`mvn -pl <module-name> -am -DskipTests compile`
 - 单模块测试：`mvn -pl <module-name> -am test`
 - 仓级编译：`mvn -DskipTests compile`
-- 编排器收口：`xueguo.ps1 advance -TaskFile tasks/TASK-<id>.yaml -Evidence <文件>` 或 `-RepositoryPath <仓> -MavenArgs @(...)`（见 [toolbox](../shared/toolbox.md)）
+- 编排器收口：`xueguo.ps1 advance -TaskFile tasks/TASK-<id>.yaml -Evidence <文件>`、`-RepositoryPath <仓> -MavenArgs @(...)` 或 `-ScriptPath <验证脚本>`（见 [toolbox](../shared/toolbox.md)）
+- 证据来源：`-Evidence` 只接受工具产出的证据。接口探针执行时加 `-TaskId <任务号>`，证据才会带证据头；Maven 和验证脚本由编排器自己执行并取证。手写文件、空文件、结论不是通过、任务号或提交号不符、取证早于进入实现的证据都会被拒绝，任务状态不变。
 
 ## 并发提示
 
@@ -68,3 +70,5 @@ description: 按变更级别执行后端最小充分验收；gate-pass 与 AC/SM
 - [ ] gate-pass 有 feature-check 输出佐证
 - [ ] spec-pass 每条 AC/SM 有证据，未验证项登记风险
 - [ ] 验证证据已通过编排器 `verify`/`advance` 落进任务卡
+- [ ] `verify.md` 已登记实现上下文和验证上下文，且两者不同
+- [ ] 排查验证问题时先查看 `xueguo.ps1 -Command trace -TaskFile …` 回放的调用记录

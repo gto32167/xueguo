@@ -1,0 +1,11 @@
+schema_version: 2
+slug: "hard-gates"
+status: "ready"
+owner: "guoyufeng"
+execution_owner: "AI"
+uncertainty: "LOW"
+human_gate_required: false
+human_gate_owner: "guoyufeng"
+created_at: "2026-12-11"
+last_verified_at: ""
+retrospective_path: ""

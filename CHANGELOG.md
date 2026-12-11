@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.11.0 - 2026-12-11
+
+工作流编排器增加硬门禁：门禁由脚本判定并留下记录，不再依赖 Agent 自觉。详细说明见 docs/hard-gates.md。
+
+- 证据校验：`verify` 只接受探针、Maven、规格门禁或验证脚本产出的证据。证据文件开头必须有证据头（任务号、类型、结论、取证时间、提交号）；空文件、没有证据头、任务号不符、结论不是通过、取证时间早于进入实现的时间、取证之后又有新提交的证据都会被拒绝。
+- 编排器取证：`verify -RepositoryPath <仓> -MavenArgs @(...)` 由编排器执行 Maven 并写出带证据头的证据文件，保留退出码、结果摘要和日志尾部 200 行。新增 `-ScriptPath <验证脚本>`，用于执行验收脚本并取证。
+- 范围比对：`new` 支持声明改动范围，验证时列出基线提交之后的全部改动文件（含未提交文件），越出声明范围的任务进入 `BLOCKED`。L0/L1 任务改到契约、SQL、ES、MQ 文件时同样进入 `BLOCKED` 并提示升级变更级别。新增 `scope-check` 命令，可随时查看而不改变任务状态。
+- 责任人：`new` 必须提供责任人（`-Owner`，或在 `.agent-workflow/config.yaml` 配置 `default_owner`），`start` 检查责任人已登记。
+- 验收记录检查：L2/L3 任务验证时逐条检查验收标准，每条必须标为通过并引用一份通过的证据；验收记录中的实现上下文和验证上下文必须都已登记且不相同。
+- 布隆用例：L2/L3 任务收尾前，`test-cases.md` 必须有执行结果。
+- 执行轨迹：编排器每次被调用都在 `status/trace/<任务号>.jsonl` 追加一行，记录时间、命令、状态变化、结论、失败原因、证据、提交号和耗时，被拒绝的调用也会记录。新增 `trace` 命令回放轨迹，`-Actor` 参数标记调用来源。
+- 新增 `trace-viewer` Skill（1.0.0）：只读查看任务链路，汇总轨迹、证据、改动范围和异常发现；自带安装脚本，可安装到 WorkBuddy、Cursor、Claude Code 的技能目录。使用说明见 docs/trace-viewer.md。
+- `api-probe.ps1` 新增 `-TaskId` 参数，证据文件带证据头。
+- 框架自检：`validate.ps1` 的版本号改为从 VERSION 文件读取，修正 1.10.0 发布时自检失败的问题；新增 `tools/hard-gates-smoke.ps1` 验收冒烟脚本。
+- 同步 Skill、模板和文档：`backend-feature-dev`、`incremental-feature`、`domain-feature-dev`、`feature-verify`、`bug-probe`、`feature-finish`，`shared/toolbox.md`、`shared/quality-gate.md`，任务卡和布隆用例模板。
+
+升级后需要留意的三处行为变化：
+
+- 已安装项目中处于实现中或之后状态的在途任务，原有证据没有证据头，需要重新取证后才能通过验证。
+- 创建任务必须提供责任人，否则命令报错。
+- 手写的证据文件不再被接受。
+
 ## 1.10.0 - 2026-12-08
 
 - 新增「布隆用例生成」能力纳入框架生命周期（方法论 docs/bloom-testcase-generation.md、模板 templates/tasks/bloom-testcases.md、技能 java-spring/.cursor/skills/bloom-testcase-gen/SKILL.md）：红队视角对抗性用例生成，七维清单（边界爆破/状态机迁移/存量兼容/互斥矩阵/接口对抗/并发脏数据/口径疑点），每条标注疑似盲区，只生成不执行、疑似真缺陷立即上报。

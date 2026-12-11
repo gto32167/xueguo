@@ -1,6 +1,6 @@
 ---
 name: feature-finish
-version: 1.0.0
+version: 1.1.0
 description: 整理后端交付说明、验证结果和未联调风险，衔接复盘沉淀。用户说 finish、交付、收尾时触发。
 ---
 
@@ -27,7 +27,7 @@ description: 整理后端交付说明、验证结果和未联调风险，衔接�
 4. 汇总 Maven 验证命令和结果。
 5. 说明消费者影响和未联调风险。
 6. 输出复盘沉淀建议：可复用结论、Agent 纠正点、验证配方候选、过时记忆和重复推理次数。
-7. 确认编排器状态：任务应已 `finish`（`status/TASK-<id>-finish.md` 已生成）；未生成时先用 `xueguo.ps1 finish` 补齐（见 [toolbox](../shared/toolbox.md)）。
+7. 确认编排器状态：任务应已 `finish`（`status/TASK-<id>-finish.md` 已生成）；未生成时先用 `xueguo.ps1 finish` 补齐（见 [toolbox](../shared/toolbox.md)）。L2/L3 任务需要 `<FeatureRoot>\test-cases.md` 中有布隆用例的执行结果，否则 `finish` 会被拒绝。
 8. 默认下一步为 `【learn】<slug>`；没有可沉淀内容时也要说明原因。
 
 ## 交付格式

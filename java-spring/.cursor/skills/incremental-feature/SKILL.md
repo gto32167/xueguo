@@ -1,6 +1,6 @@
 ---
 name: incremental-feature
-version: 1.0.0
+version: 1.1.0
 description: 已有后端接口加字段、参数或分支的最小 diff 旁路，映射 L0/L1 轻量任务。改可观察行为必须先回写 spec。用户说【增量】、加字段、补参数、小改动时触发。
 ---
 
@@ -27,7 +27,8 @@ description: 已有后端接口加字段、参数或分支的最小 diff 旁路�
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
-     -Command new -TaskId <id> -Title "<标题>" -ChangeLevel L1
+     -Command new -TaskId <id> -Title "<标题>" -ChangeLevel L1 `
+     -Owner <责任人> -ScopePaths <改动范围的路径模式>
    powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
      -Command advance -TaskFile tasks/TASK-<id>.yaml
    ```
@@ -47,9 +48,10 @@ description: 已有后端接口加字段、参数或分支的最小 diff 旁路�
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .agent-workflow/xueguo.ps1 `
-     -Command advance -TaskFile tasks/TASK-<id>.yaml -Evidence status/TASK-<id>-test.txt
+     -Command advance -TaskFile tasks/TASK-<id>.yaml -RepositoryPath <子仓> -MavenArgs @(...)
    ```
 
+   验证证据只认工具产出：Maven 模式或 `-ScriptPath <验证脚本>` 由编排器自己执行并取证；`-Evidence` 只接受带证据头的通过证据。实际改动超出任务卡声明的范围，或 L0/L1 任务改到契约、SQL、ES、MQ 文件时，任务进入 BLOCKED。责任人必须为人；改动范围必须登记。
    `advance` 完成 verify → finish，生成交付报告。
 
 ## 何时升级

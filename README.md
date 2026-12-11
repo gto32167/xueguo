@@ -70,6 +70,8 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 | [BUG 验证](docs/bug-verification.md) | BUG 复现、验证分层和证据要求 |
 | [接口探针](docs/api-probe.md) | BUG 修复的接口复现、token 管理和探针证据 |
 | [工作流编排器](docs/workflow-runner.md) | 任务创建、状态推进、门禁、验证和收尾命令 |
+| [硬门禁说明](docs/hard-gates.md) | AI 开发硬门禁：证据校验、执行轨迹、范围比对、验收分离 |
+| [链路查看器](docs/trace-viewer.md) | 任务执行链路的只读回放、证据核对与异常发现 |
 | [布隆用例生成](docs/bloom-testcase-generation.md) | 红队视角对抗性用例生成与 test-cases 执行步骤 |
 | [并行开发与发布](docs/parallel-development-and-release.md) | 冲突登记、任务隔离和选择性发布 |
 | [会话上下文](docs/context-management.md) | Token 预算、检查点和会话轮转 |

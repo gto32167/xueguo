@@ -1,19 +1,24 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance", "test-cases")]
+    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance", "test-cases", "scope-check", "trace")]
     [string]$Command,
     [string]$TaskFile,
     [string]$TaskId,
     [string]$Title,
     [ValidateSet("L0", "L1", "L2", "L3")]
     [string]$ChangeLevel,
+    [string]$Owner = "",
+    [string[]]$ScopePaths = @(),
+    [string]$BaseCommit = "",
     [string]$ProjectRoot = "",
     [string]$FeatureRoot = "",
     [string]$BaseRef = "",
     [string]$RepositoryPath = "",
+    [string]$ScriptPath = "",
     [string[]]$MavenArgs = @(),
-    [string]$Evidence = "",
-    [switch]$Auto
+    [string[]]$Evidence = @(),
+    [switch]$Auto,
+    [string]$Actor = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -51,10 +56,55 @@ function Set-TaskStatus([string]$Content, [string]$Status, [string]$NextAction) 
     return Set-YamlScalar $updated "updated_at" ([DateTime]::UtcNow.ToString("o"))
 }
 
+# 任务卡和证据文件统一写成带 BOM 的 UTF-8，保证 Windows PowerShell 5.1 能正确读取中文。
+function Write-Task([string]$Path, [string]$Content) {
+    $encoding = New-Object System.Text.UTF8Encoding($true)
+    [System.IO.File]::WriteAllText($Path, $Content, $encoding)
+}
+
+function Escape-Yaml([string]$Value) { return $Value.Replace("`r", " ").Replace("`n", " ").Replace('"', '\"') }
+
+# 占位值视为未填写：空、null、模板占位符，以及以"待"开头的待办标记。
+function Test-Placeholder([string]$Value) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
+    $trimmed = $Value.Trim().Trim('"').Trim("'")
+    if ($trimmed -eq "") { return $true }
+    if ($trimmed -match '^(?i:null|~|TBD|N/A)$') { return $true }
+    if ($trimmed -match '^待') { return $true }
+    if ($trimmed -match '^\{\{.*\}\}$' -or $trimmed -match '^\$\{.*\}$') { return $true }
+    return $false
+}
+
+function Test-HumanGateRequired([string]$Content) { return $Content -match '(?m)^\s+required:\s*true\s*$' }
+
+# 读取任务卡的改动范围声明（scope_paths），支持列表和行内数组两种写法。
+function Get-TaskScopePaths([string]$Content) {
+    $values = @()
+    $match = [regex]::Match($Content, '(?m)^scope_paths:[ \t]*(\[[^\r\n]*\])?[ \t]*\r?\n?((?:[ \t]+-[ \t]*[^\r\n]*(?:\r?\n|$))*)')
+    if (-not $match.Success) { return $values }
+    if ($match.Groups[1].Success) {
+        foreach ($item in ($match.Groups[1].Value.Trim().Trim('[').Trim(']').Split(','))) {
+            $clean = $item.Trim().Trim('"').Trim("'")
+            if ($clean -ne "") { $values += $clean }
+        }
+    }
+    foreach ($line in ($match.Groups[2].Value -split '\r?\n')) {
+        $item = [regex]::Match($line, '^[ \t]+-[ \t]*(.+?)[ \t]*$')
+        if ($item.Success) {
+            $clean = $item.Groups[1].Value.Trim().Trim('"').Trim("'")
+            if ($clean -ne "") { $values += $clean }
+        }
+    }
+    return $values
+}
+
 function Read-Task {
     $path = Resolve-TaskFile
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Task file does not exist: $path" }
     $content = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $baseCommit = ""
+    $baseMatch = [regex]::Match($content, '(?m)^\s+base_commit:[ \t]*["'']?([^"''\s]+)')
+    if ($baseMatch.Success) { $baseCommit = $baseMatch.Groups[1].Value }
     return [PSCustomObject]@{
         Path = $path
         Content = $content
@@ -63,14 +113,13 @@ function Read-Task {
         ChangeLevel = Get-YamlScalar $content "change_level"
         Status = Get-YamlScalar $content "status"
         NextAction = Get-YamlScalar $content "next_action"
+        Owner = Get-YamlScalar $content "owner"
+        FeatureRoot = Get-YamlScalar $content "feature_root"
+        ImplementingAt = Get-YamlScalar $content "implementing_at"
+        BaseCommit = $baseCommit
+        ScopePaths = @(Get-TaskScopePaths $content)
     }
 }
-
-function Write-Task([string]$Path, [string]$Content) { Set-Content -LiteralPath $Path -Value $Content -Encoding UTF8 }
-
-function Escape-Yaml([string]$Value) { return $Value.Replace("`r", " ").Replace("`n", " ").Replace('"', '\"') }
-
-function Test-HumanGateRequired([string]$Content) { return $Content -match '(?m)^\s+required:\s*true\s*$' }
 
 function Get-NextAction([string]$Status) {
     switch ($Status) {
@@ -79,47 +128,363 @@ function Get-NextAction([string]$Status) {
         "SPEC_READY" { return "Run check with FeatureRoot before implementation." }
         "ANALYZED" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
         "READY_TO_IMPLEMENT" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
-        "IMPLEMENTING" { return "Run verify with evidence or explicit Maven arguments." }
+        "IMPLEMENTING" { return "Run verify with tool-produced evidence or explicit Maven arguments." }
         "VERIFYING" { return "Complete verification evidence, then finish." }
         "VERIFIED" { return "Run finish to generate the delivery summary; or run test-cases to start adversarial test-case execution (interactive confirm)." }
         "TEST_EXECUTING" { return "Execute adversarial test cases per test-cases.md; report only failures; run verify when done to return to VERIFIED." }
         "FINISHED" { return "No further workflow action is required. Run test-cases to start adversarial test-case execution if needed." }
         "NEEDS_HUMAN" { return "Record the human decision, then run route again." }
-        "BLOCKED" { return "Resolve the blocking issue, then inspect status and route again." }
+        "BLOCKED" { return "Resolve the blocking reason, update the task card, then run route again." }
         default { return "Inspect the task state and choose an explicit next action." }
     }
 }
 
-function Invoke-FeatureCheck {
-    $root = Get-ProjectRoot
-    if ([string]::IsNullOrWhiteSpace($FeatureRoot)) { throw "FeatureRoot is required for L2/L3 checks." }
-    $featurePath = if ([System.IO.Path]::IsPathRooted($FeatureRoot)) { [System.IO.Path]::GetFullPath($FeatureRoot) } else { [System.IO.Path]::GetFullPath((Join-Path $root $FeatureRoot)) }
-    $checker = Join-Path $root ".cursor\skills\scripts\feature-check.ps1"
-    if (-not (Test-Path -LiteralPath $checker -PathType Leaf)) {
-        $frameworkChecker = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\java-spring\.cursor\skills\scripts\feature-check.ps1"))
-        if (Test-Path -LiteralPath $frameworkChecker -PathType Leaf) { $checker = $frameworkChecker } else { throw "feature-check.ps1 was not found under $root\.cursor\skills\scripts." }
+# ---------------- Git、证据、范围比对、验收记录 ----------------
+
+# 执行一次 Git 调用，不抛异常；返回是否成功、输出文本和退出码。
+function Invoke-Git([string]$Directory, [string[]]$GitArguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $output = @()
+    $code = 1
+    try {
+        $output = @(& git -C $Directory -c core.quotepath=false @GitArguments 2>$null)
+        $code = $LASTEXITCODE
+    } catch {
+        $code = 1
+    } finally {
+        $ErrorActionPreference = $previous
     }
-    $args = @("-ExecutionPolicy", "Bypass", "-File", $checker, "-FeatureRoot", $featurePath)
-    if (-not [string]::IsNullOrWhiteSpace($BaseRef)) { $args += @("-BaseRef", $BaseRef) }
-    & powershell @args
-    if ($LASTEXITCODE -ne 0) { throw "Feature check failed with exit code $LASTEXITCODE." }
+    return [PSCustomObject]@{ Ok = ($code -eq 0); Text = (@($output) -join "`n"); Code = $code }
 }
 
-function Invoke-MavenVerification {
-    if ([string]::IsNullOrWhiteSpace($RepositoryPath)) { return $false }
-    $repo = [System.IO.Path]::GetFullPath($RepositoryPath)
-    if (-not (Test-Path -LiteralPath $repo -PathType Container)) { throw "RepositoryPath does not exist: $repo" }
-    if ($MavenArgs.Count -eq 0) { throw "MavenArgs is required when RepositoryPath is supplied." }
-    Push-Location $repo
-    try {
-        & mvn @MavenArgs
-        if ($LASTEXITCODE -ne 0) { throw "Maven verification failed with exit code $LASTEXITCODE." }
-    } finally { Pop-Location }
-    return $true
+function Get-CurrentCommit([string]$Directory) {
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return "" }
+    $result = Invoke-Git $Directory @("rev-parse", "HEAD")
+    if (-not $result.Ok) { return "" }
+    return $result.Text.Trim()
 }
+
+$script:AllowedEvidenceKinds = @("api-probe", "maven", "feature-check", "script")
+
+function Get-EvidenceDirectory() {
+    $directory = Join-Path (Get-ProjectRoot) "status\evidence"
+    if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }
+    return $directory
+}
+
+# 写出带证据头的证据文件，返回文件路径。证据头只允许由脚本写入。
+function New-EvidenceFile($Task, [string]$Kind, [string]$Verdict, [string[]]$Body) {
+    $commit = Get-CurrentCommit (Get-ProjectRoot)
+    $name = "$($Task.TaskId)-$Kind-$([DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')).md"
+    $path = Join-Path (Get-EvidenceDirectory) $name
+    $lines = @(
+        "<!-- xueguo-evidence",
+        "task_id: $($Task.TaskId)",
+        "kind: $Kind",
+        "verdict: $Verdict",
+        "produced_at: $([DateTime]::UtcNow.ToString('o'))",
+        "commit: $commit",
+        "producer: xueguo.ps1 ($Kind)",
+        "-->",
+        ""
+    ) + @($Body)
+    Write-Task $path (($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine)
+    return $path
+}
+
+# 读取证据文件开头的证据头；没有证据头时返回 $null。
+function Read-EvidenceHeader([string]$Path) {
+    $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -TotalCount 20 -ErrorAction SilentlyContinue)
+    if ($lines.Count -eq 0) { return $null }
+    if ($lines[0] -notmatch '^\s*<!--\s*xueguo-evidence\s*$') { return $null }
+    $header = @{}
+    for ($index = 1; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -match '^\s*-->') { break }
+        $field = [regex]::Match($lines[$index], '^\s*([a-z_]+):\s*(.*?)\s*$')
+        if ($field.Success) { $header[$field.Groups[1].Value] = $field.Groups[2].Value.Trim().Trim('"').Trim("'") }
+    }
+    return $header
+}
+
+function Get-TimeValue([string]$Text) {
+    $value = [DateTimeOffset]::MinValue
+    $style = [System.Globalization.DateTimeStyles]::RoundtripKind
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    if (-not [DateTimeOffset]::TryParse($Text, $culture, $style, [ref]$value)) { return $null }
+    return $value
+}
+
+# 校验一份证据文件，返回不通过的原因列表；空列表表示通过。
+# TrustProduced 为真时跳过提交号和时间比对，仅用于编排器在本次调用中刚产出的证据。
+function Test-EvidenceFile([string]$Path, $Task, [bool]$TrustProduced) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @("证据文件不存在：$Path") }
+    if ((Get-Item -LiteralPath $Path).Length -eq 0) { return @("证据文件为空：$Path") }
+    $header = Read-EvidenceHeader $Path
+    if ($null -eq $header) { return @("证据文件缺少证据头，证据必须由探针、Maven 或规格门禁脚本产出：$Path") }
+
+    $reasons = @()
+    foreach ($key in @("task_id", "kind", "verdict", "produced_at", "commit")) {
+        if (-not $header.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($header[$key])) { $reasons += "证据头缺少字段 $key：$Path" }
+    }
+    if ($reasons.Count -gt 0) { return $reasons }
+
+    if ($header["task_id"] -ne $Task.TaskId) { $reasons += "证据的任务号不符（证据为 $($header['task_id'])，当前任务为 $($Task.TaskId)）：$Path" }
+    if ($script:AllowedEvidenceKinds -notcontains $header["kind"]) { $reasons += "证据类型不允许（$($header['kind'])）：$Path" }
+    if ($header["verdict"] -ne "PASS") { $reasons += "证据的结论不是通过（$($header['verdict'])）：$Path" }
+
+    if (-not $TrustProduced) {
+        if ([string]::IsNullOrWhiteSpace($Task.ImplementingAt)) {
+            $reasons += "任务卡缺少进入实现的时间，请重新执行 start 后取证：$Path"
+        } else {
+            $produced = Get-TimeValue $header["produced_at"]
+            $implemented = Get-TimeValue $Task.ImplementingAt
+            if ($null -eq $produced -or $null -eq $implemented) {
+                $reasons += "证据或任务卡的时间格式无法解析：$Path"
+            } elseif ($produced -le $implemented) {
+                $reasons += "证据的取证时间早于或等于进入实现的时间，需要重新取证：$Path"
+            }
+        }
+        $head = Get-CurrentCommit (Get-ProjectRoot)
+        if ([string]::IsNullOrWhiteSpace($head)) {
+            $reasons += "无法读取当前提交号，Git 仓库不可用：$Path"
+        } elseif ($header["commit"] -ne $head) {
+            $reasons += "取证之后又产生了新的提交，需要重新取证（证据提交 $($header['commit'].Substring(0, 7))，当前提交 $($head.Substring(0, 7))）：$Path"
+        }
+    }
+    return $reasons
+}
+
+# 把范围声明里的路径模式转换为正则：** 匹配多级目录，* 匹配单级，目录名同时匹配其下全部内容。
+function ConvertTo-GlobRegex([string]$Pattern) {
+    $normalized = $Pattern.Replace("\", "/").Trim().TrimEnd("/")
+    $escaped = [regex]::Escape($normalized)
+    $escaped = $escaped -replace '\\\*\\\*/', '(?:.*/)?'
+    $escaped = $escaped -replace '\\\*\\\*', '.*'
+    $escaped = $escaped -replace '\\\*', '[^/]*'
+    return '^' + $escaped + '(?:/.*)?$'
+}
+
+# 取出基线提交之后的全部改动文件；规格文档、任务卡、状态目录和宿主会话记忆不计入。
+function Get-ChangedFiles($Task) {
+    $root = Get-ProjectRoot
+    if ([string]::IsNullOrWhiteSpace($Task.BaseCommit)) { return [PSCustomObject]@{ Error = "任务卡未登记基线提交（repositories 下的 base_commit）"; Files = @() } }
+    $repository = Invoke-Git $root @("rev-parse", "--is-inside-work-tree")
+    if (-not $repository.Ok) { return [PSCustomObject]@{ Error = "当前项目目录不是可用的 Git 仓库，无法比对改动范围：$root"; Files = @() } }
+    $base = Invoke-Git $root @("cat-file", "-e", "$($Task.BaseCommit)^{commit}")
+    if (-not $base.Ok) { return [PSCustomObject]@{ Error = "任务卡登记的基线提交不存在：$($Task.BaseCommit)"; Files = @() } }
+
+    $files = @()
+    $tracked = Invoke-Git $root @("diff", "--name-only", $Task.BaseCommit)
+    $untracked = Invoke-Git $root @("ls-files", "--others", "--exclude-standard")
+    foreach ($source in @($tracked.Text, $untracked.Text)) {
+        foreach ($line in ($source -split "`n")) {
+            $name = $line.Trim().Replace("\", "/")
+            if ($name -ne "") { $files += $name }
+        }
+    }
+    $files = @($files | Where-Object { $_ -notmatch '^(docs/features|tasks|status|\.workbuddy)/' } | Sort-Object -Unique)
+    return [PSCustomObject]@{ Error = ""; Files = $files }
+}
+
+$script:UpgradePatterns = @('(^|/)[^/]*-api(/|$)', '(^|/)dto(/|$)', '\.sql$', '-mapping\.json$', '(^|/)mq(/|$)')
+
+# 比对实际改动与任务卡声明；返回声明问题、越界文件和需要升级的文件。
+function Invoke-ScopeCheck($Task) {
+    $result = [PSCustomObject]@{ DeclarationError = ""; Violations = @(); UpgradeHits = @(); Files = @() }
+    $changed = Get-ChangedFiles $Task
+    if ($changed.Error -ne "") { $result.DeclarationError = $changed.Error; return $result }
+    $result.Files = $changed.Files
+    if (@($Task.ScopePaths).Count -eq 0) {
+        $result.DeclarationError = "任务卡未声明改动范围（scope_paths），请先在任务卡中登记"
+        return $result
+    }
+    $patterns = @($Task.ScopePaths | ForEach-Object { ConvertTo-GlobRegex $_ })
+    $result.Violations = @($changed.Files | Where-Object {
+        $file = $_
+        $matched = @($patterns | Where-Object { $file -match $_ })
+        $matched.Count -eq 0
+    })
+    if ($Task.ChangeLevel -in @("L0", "L1")) {
+        $result.UpgradeHits = @($changed.Files | Where-Object {
+            $file = $_
+            $matched = @($script:UpgradePatterns | Where-Object { $file -match $_ })
+            $matched.Count -gt 0
+        })
+    }
+    return $result
+}
+
+# 把任务置为 BLOCKED 并以失败结束本次调用。
+function Enter-Blocked($Task, [string]$Reason, [string]$Message) {
+    $content = Set-YamlScalar $Task.Content "blocked_reason" ($Reason.Replace("`r", " ").Replace("`n", " "))
+    Write-Task $Task.Path (Set-TaskStatus $content "BLOCKED" (Get-NextAction "BLOCKED"))
+    throw $Message
+}
+
+function Resolve-FeaturePath($Task) {
+    $value = $FeatureRoot
+    if ([string]::IsNullOrWhiteSpace($value)) { $value = $Task.FeatureRoot }
+    if ([string]::IsNullOrWhiteSpace($value)) { throw "FeatureRoot is required (pass -FeatureRoot or set feature_root in the task card)." }
+    if ([System.IO.Path]::IsPathRooted($value)) { return [System.IO.Path]::GetFullPath($value) }
+    return [System.IO.Path]::GetFullPath((Join-Path (Get-ProjectRoot) $value))
+}
+
+function Get-ContextValue([string]$Text, [string]$Label) {
+    $match = [regex]::Match($Text, "(?m)^\s*-\s*$Label\s*[：:]\s*(.*?)\s*$")
+    if (-not $match.Success) { return "" }
+    return $match.Groups[1].Value.Trim()
+}
+
+# L2/L3 的验收记录检查：每条验收标准标为通过且证据栏不为空，引用的证据必须存在且结论为通过，实现与验证上下文均已登记且不同。
+function Test-AcceptanceRecord($Task, [string]$FeaturePath) {
+    $specPath = Join-Path $FeaturePath "spec.md"
+    $verifyPath = Join-Path $FeaturePath "verify.md"
+    if (-not (Test-Path -LiteralPath $specPath -PathType Leaf)) { return @("验收检查缺少 spec.md：$FeaturePath") }
+    if (-not (Test-Path -LiteralPath $verifyPath -PathType Leaf)) { return @("验收检查缺少 verify.md：$FeaturePath") }
+
+    $reasons = @()
+    $spec = Get-Content -LiteralPath $specPath -Raw -Encoding UTF8
+    $verifyLines = @(Get-Content -LiteralPath $verifyPath -Encoding UTF8)
+    $verifyText = $verifyLines -join "`n"
+    $acceptanceIds = @([regex]::Matches($spec, "\bAC-\d+\b") | ForEach-Object { $_.Value } | Sort-Object -Unique)
+    foreach ($id in $acceptanceIds) {
+        $row = $verifyLines | Where-Object { $_ -match "^\|\s*$([regex]::Escape($id))\s*\|" } | Select-Object -First 1
+        if ($null -eq $row) { $reasons += "验收记录缺少 $id 的回填行"; continue }
+        $cells = @($row.Split('|') | ForEach-Object { $_.Trim() })
+        $result = ""
+        $evidence = ""
+        if ($cells.Count -gt 3) { $result = $cells[3] }
+        if ($cells.Count -gt 4) { $evidence = $cells[4] }
+        if ($result -notmatch '^(?i:通过|PASS)$') { $reasons += "$id 未标记为通过（当前为：$result）" }
+        if (Test-Placeholder $evidence) { $reasons += "$id 的证据栏为空" }
+        foreach ($reference in @([regex]::Matches($evidence, '[A-Za-z0-9_\-./\\]+\.(?:md|txt|log|json|xml)') | ForEach-Object { $_.Value })) {
+            if ($reference -notmatch '[/\\]') { continue }
+            $referencePath = if ([System.IO.Path]::IsPathRooted($reference)) { $reference } else { Join-Path (Get-ProjectRoot) $reference }
+            if (-not (Test-Path -LiteralPath $referencePath -PathType Leaf)) {
+                $reasons += "$id 引用的证据文件不存在：$reference"
+                continue
+            }
+            $header = Read-EvidenceHeader $referencePath
+            if ($null -eq $header -or -not $header.ContainsKey("verdict") -or $header["verdict"] -ne "PASS") {
+                $reasons += "$id 引用的证据不是工具产出的通过证据：$reference"
+            }
+        }
+    }
+
+    $implementer = Get-ContextValue $verifyText "实现上下文"
+    $verifier = Get-ContextValue $verifyText "验证上下文"
+    $implementerMissing = Test-Placeholder $implementer
+    $verifierMissing = Test-Placeholder $verifier
+    if ($implementerMissing) { $reasons += "验收记录未登记实现上下文" }
+    if ($verifierMissing) { $reasons += "验收记录未登记验证上下文" }
+    if (-not $implementerMissing -and -not $verifierMissing -and $implementer -eq $verifier) {
+        $reasons += "验收记录的实现上下文与验证上下文相同，验收必须由实现之外的上下文完成"
+    }
+    return $reasons
+}
+
+# ---------------- 执行轨迹 ----------------
+
+$script:traceWatch = [System.Diagnostics.Stopwatch]::StartNew()
+$script:traceFailed = $false
+$script:traceTask = ""
+$script:traceBefore = ""
+$script:traceAfter = ""
+$script:traceVerdict = "PASS"
+$script:traceReason = ""
+$script:traceEvidence = @()
+$script:traceHead = ""
+
+function Write-Trace {
+    if ([string]::IsNullOrWhiteSpace($script:traceTask)) { return }
+    try {
+        $directory = Join-Path (Get-ProjectRoot) "status\trace"
+        if (-not (Test-Path -LiteralPath $directory)) { New-Item -ItemType Directory -Force -Path $directory | Out-Null }
+        $entry = [ordered]@{
+            ts = [DateTime]::UtcNow.ToString("o")
+            command = $Command
+            task_id = $script:traceTask
+            status_before = $script:traceBefore
+            status_after = $script:traceAfter
+            verdict = $script:traceVerdict
+            reason = $script:traceReason
+            evidence = @($script:traceEvidence)
+            head = $script:traceHead
+            duration_ms = $script:traceWatch.ElapsedMilliseconds
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Actor)) { $entry["actor"] = $Actor }
+        $line = ($entry | ConvertTo-Json -Compress)
+        $path = Join-Path $directory "$($script:traceTask).jsonl"
+        $encoding = New-Object System.Text.UTF8Encoding($false)
+        if (Test-Path -LiteralPath $path) {
+            [System.IO.File]::AppendAllText($path, $line + [Environment]::NewLine, $encoding)
+        } else {
+            [System.IO.File]::WriteAllText($path, $line + [Environment]::NewLine, $encoding)
+        }
+    } catch {
+        $script:traceFailed = $true
+        Write-Warning "执行轨迹写入失败：$($_.Exception.Message)"
+    }
+}
+
+function Show-Trace {
+    $task = Read-Task
+    $path = Join-Path (Get-ProjectRoot) "status\trace\$($task.TaskId).jsonl"
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Write-Output "任务 $($task.TaskId) 没有执行轨迹记录。"
+        return
+    }
+    $index = 0
+    foreach ($line in (Get-Content -LiteralPath $path -Encoding UTF8)) {
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $record = $line | ConvertFrom-Json
+        $index++
+        $suffix = ""
+        if (-not [string]::IsNullOrWhiteSpace($record.reason)) { $suffix = "  [$($record.reason)]" }
+        Write-Output ("{0}. {1}  {2}  {3} -> {4}  {5}{6}" -f $index, $record.ts, $record.command, $record.status_before, $record.status_after, $record.verdict, $suffix)
+    }
+}
+
+function Show-ScopeCheck($Task) {
+    $scope = Invoke-ScopeCheck $Task
+    if ($scope.DeclarationError -ne "") { throw $scope.DeclarationError }
+    Write-Output "任务 $($task.TaskId) 的改动文件共 $($scope.Files.Count) 个："
+    $scope.Files | ForEach-Object { Write-Output "  $_" }
+    if ($scope.Violations.Count -gt 0) {
+        Write-Output "越出声明范围的文件："
+        $scope.Violations | ForEach-Object { Write-Output "  $_" }
+    }
+    if ($scope.UpgradeHits.Count -gt 0) {
+        Write-Output "L0/L1 任务不应改动的文件（需要升级到 L2 或 L3）："
+        $scope.UpgradeHits | ForEach-Object { Write-Output "  $_" }
+    }
+    if ($scope.Violations.Count -eq 0 -and $scope.UpgradeHits.Count -eq 0) {
+        Write-Output "范围比对通过。"
+        return
+    }
+    $parts = @()
+    if ($scope.Violations.Count -gt 0) { $parts += "$($scope.Violations.Count) 个文件越出声明范围" }
+    if ($scope.UpgradeHits.Count -gt 0) { $parts += "$($scope.UpgradeHits.Count) 个文件需要升级变更级别" }
+    throw "范围比对未通过：$($parts -join '；')。"
+}
+
+# ---------------- 任务命令 ----------------
 
 function New-Task {
     if ([string]::IsNullOrWhiteSpace($TaskId) -or [string]::IsNullOrWhiteSpace($Title) -or [string]::IsNullOrWhiteSpace($ChangeLevel)) { throw "new requires TaskId, Title and ChangeLevel." }
+    $ownerValue = $Owner
+    if ([string]::IsNullOrWhiteSpace($ownerValue)) {
+        $configPath = Join-Path (Get-ProjectRoot) ".agent-workflow\config.yaml"
+        if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+            $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+            $ownerMatch = [regex]::Match($config, '(?m)^\s*default_owner:\s*(.+?)\s*$')
+            if ($ownerMatch.Success) { $ownerValue = $ownerMatch.Groups[1].Value.Trim().Trim('"').Trim("'") }
+        }
+    }
+    if (Test-Placeholder $ownerValue) {
+        throw "任务必须登记责任人（owner，必须为人）：请传入 -Owner，或在 .agent-workflow/config.yaml 中配置 default_owner。"
+    }
     $id = $TaskId -replace '^TASK-', ''
     $taskIdValue = "TASK-$id"
     $path = if ([string]::IsNullOrWhiteSpace($TaskFile)) { Join-Path (Join-Path (Get-ProjectRoot) "tasks") "$taskIdValue.yaml" } else { Resolve-TaskFile }
@@ -127,6 +492,16 @@ function New-Task {
     $parent = Split-Path -Parent $path
     if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     $retrospective = if ($ChangeLevel -in @("L2", "L3")) { "true" } else { "false" }
+    $baseCommitValue = $BaseCommit
+    if ([string]::IsNullOrWhiteSpace($baseCommitValue)) { $baseCommitValue = Get-CurrentCommit (Get-ProjectRoot) }
+    $scopeLines = @()
+    $providedScope = @($ScopePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($providedScope.Count -eq 0) {
+        $scopeLines += "scope_paths: []"
+    } else {
+        $scopeLines += "scope_paths:"
+        foreach ($pattern in $providedScope) { $scopeLines += "  - $pattern" }
+    }
     $body = @"
 schema_version: 2
 task_id: $taskIdValue
@@ -135,7 +510,7 @@ change_level: $ChangeLevel
 requirement_id: N/A
 requirement_version: N/A
 status: DRAFT
-owner: null
+owner: "$(Escape-Yaml $ownerValue)"
 execution:
   executor: AI
   uncertainty: MEDIUM
@@ -145,7 +520,12 @@ execution:
     required: false
     owner: null
     reason: null
-repositories: []
+repositories:
+  - name: ""
+    branch: ""
+    base_commit: $baseCommitValue
+    changed_modules: []
+$($scopeLines -join "`r`n")
 scope_summary: ""
 must_read: []
 spec_refs: []
@@ -192,7 +572,10 @@ function Start-Task {
     $task = Read-Task
     if ($task.Status -notin @("READY_TO_IMPLEMENT", "ANALYZED")) { throw "Task must be READY_TO_IMPLEMENT or ANALYZED before start; actual status: $($task.Status)" }
     if ($task.ChangeLevel -eq "L3" -and (Test-HumanGateRequired $task.Content)) { throw "L3 task cannot start while human_gate.required is true." }
-    Write-Task $task.Path (Set-TaskStatus $task.Content "IMPLEMENTING" (Get-NextAction "IMPLEMENTING"))
+    if (Test-Placeholder $task.Owner) { throw "任务卡未登记责任人（owner，必须为人），不能开始实现。" }
+    $content = Set-TaskStatus $task.Content "IMPLEMENTING" (Get-NextAction "IMPLEMENTING")
+    $content = Set-YamlScalar $content "implementing_at" ([DateTime]::UtcNow.ToString("o"))
+    Write-Task $task.Path $content
     Write-Output "Task $($task.TaskId) is now IMPLEMENTING."
 }
 
@@ -201,14 +584,36 @@ function Mark-SpecReady {
     if ($task.ChangeLevel -notin @("L2", "L3")) { throw "spec-ready is only required for L2/L3 tasks." }
     if ($task.Status -ne "ROUTED") { throw "Task must be ROUTED before spec-ready; actual status: $($task.Status)" }
     if ([string]::IsNullOrWhiteSpace($FeatureRoot)) { throw "FeatureRoot is required for spec-ready." }
-    $root = Get-ProjectRoot
-    $featurePath = if ([System.IO.Path]::IsPathRooted($FeatureRoot)) { [System.IO.Path]::GetFullPath($FeatureRoot) } else { [System.IO.Path]::GetFullPath((Join-Path $root $FeatureRoot)) }
+    $featurePath = Resolve-FeaturePath $task
     if (-not (Test-Path -LiteralPath $featurePath -PathType Container)) { throw "FeatureRoot does not exist: $featurePath" }
     foreach ($name in @("spec.md", "tasks.md", "verify.md")) {
         if (-not (Test-Path -LiteralPath (Join-Path $featurePath $name) -PathType Leaf)) { throw "Feature Spec is missing $name under $featurePath" }
     }
-    Write-Task $task.Path (Set-TaskStatus $task.Content "SPEC_READY" (Get-NextAction "SPEC_READY"))
+    $content = Set-TaskStatus $task.Content "SPEC_READY" (Get-NextAction "SPEC_READY")
+    $content = Set-YamlScalar $content "feature_root" $FeatureRoot
+    Write-Task $task.Path $content
     Write-Output "Feature Spec files are present: $($task.TaskId) is SPEC_READY."
+}
+
+function Invoke-FeatureCheck($Task) {
+    $root = Get-ProjectRoot
+    if ([string]::IsNullOrWhiteSpace($FeatureRoot)) { throw "FeatureRoot is required for L2/L3 checks." }
+    $featurePath = Resolve-FeaturePath $Task
+    $checker = Join-Path $root ".cursor\skills\scripts\feature-check.ps1"
+    if (-not (Test-Path -LiteralPath $checker -PathType Leaf)) {
+        $frameworkChecker = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\java-spring\.cursor\skills\scripts\feature-check.ps1"))
+        if (Test-Path -LiteralPath $frameworkChecker -PathType Leaf) { $checker = $frameworkChecker } else { throw "feature-check.ps1 was not found under $root\.cursor\skills\scripts." }
+    }
+    $checkArguments = @("-ExecutionPolicy", "Bypass", "-File", $checker, "-FeatureRoot", $featurePath)
+    if (-not [string]::IsNullOrWhiteSpace($BaseRef)) { $checkArguments += @("-BaseRef", $BaseRef) }
+    $output = @(& powershell @checkArguments)
+    $checkExit = $LASTEXITCODE
+    $output | ForEach-Object { Write-Output $_ }
+    $verdict = if ($checkExit -eq 0) { "PASS" } else { "FAIL" }
+    $body = @("# Feature Check Evidence", "", "- Feature root: $featurePath", "- Exit code: $checkExit", "", '```text') + @($output | ForEach-Object { "$_" }) + @('```')
+    $evidencePath = New-EvidenceFile $Task "feature-check" $verdict $body
+    Write-Output "Feature check evidence: $evidencePath"
+    if ($checkExit -ne 0) { throw "Feature check failed with exit code $checkExit." }
 }
 
 function Check-Task {
@@ -217,29 +622,155 @@ function Check-Task {
         if ($task.Status -notin @("DRAFT", "ROUTED", "READY_TO_IMPLEMENT", "IMPLEMENTING")) { throw "L0/L1 check cannot run from status $($task.Status)." }
         Write-Task $task.Path (Set-TaskStatus $task.Content "READY_TO_IMPLEMENT" (Get-NextAction "READY_TO_IMPLEMENT"))
         Write-Output "L0/L1 check passed: full Feature Spec gate is not required."
-        Write-Output "Bloom step (recommended): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
+        Write-Output "Bloom step (optional for L0/L1): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
         return
     }
     if ($task.Status -notin @("SPEC_READY", "IMPLEMENTING")) { throw "L2/L3 check requires SPEC_READY or IMPLEMENTING; actual status: $($task.Status)" }
     if ($task.ChangeLevel -eq "L3" -and (Test-HumanGateRequired $task.Content)) { throw "L3 check cannot continue while human_gate.required is true." }
-    Invoke-FeatureCheck
-    Write-Task $task.Path (Set-TaskStatus $task.Content "ANALYZED" (Get-NextAction "ANALYZED"))
-    Write-Output "L2/L3 Feature check passed: task is ANALYZED."
-    Write-Output "Bloom step (recommended): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
+    Invoke-FeatureCheck $task
+    # check 必须幂等：SPEC_READY 通过后进入 ANALYZED；已经 IMPLEMENTING 的任务不能被降级。
+    $newStatus = if ($task.Status -eq "IMPLEMENTING") { "IMPLEMENTING" } else { "ANALYZED" }
+    $content = if ($task.Status -eq "IMPLEMENTING") { $task.Content } else { Set-TaskStatus $task.Content "ANALYZED" (Get-NextAction "ANALYZED") }
+    if (-not [string]::IsNullOrWhiteSpace($FeatureRoot)) { $content = Set-YamlScalar $content "feature_root" $FeatureRoot }
+    Write-Task $task.Path $content
+    Write-Output "L2/L3 Feature check passed: task is $newStatus."
+    Write-Output "Bloom step (required before finish for L2/L3): generate adversarial test cases with bloom-testcase-gen into <FeatureRoot>\test-cases.md before start."
+}
+
+# 由编排器自己执行外部命令并产出带证据头的证据文件；Maven 验证和验证脚本共用。
+# 结论按退出码写入；无论成败都保留证据文件，日志只保留摘要和尾部 200 行。
+function Invoke-ExternalVerification($Task, [string]$Kind, [string]$Title, [string]$DisplayCommand, [string]$WorkingDirectory, [string]$CommitDirectory, [string]$Executable, [string[]]$Arguments) {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Push-Location $WorkingDirectory
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $raw = @()
+    $exitCode = 1
+    try {
+        $raw = @(& $Executable @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+        Pop-Location
+    }
+    $lines = @($raw | ForEach-Object { "$_" })
+    $verdict = if ($exitCode -eq 0) { "PASS" } else { "FAIL" }
+    $summary = @($lines | Where-Object { $_ -match 'Tests run:|BUILD SUCCESS|BUILD FAILURE|\[ERROR\]|PASS|FAIL' } | Select-Object -First 50)
+    $tail = @($lines | Select-Object -Last 200)
+    $commit = Get-CurrentCommit $CommitDirectory
+    $name = "$($Task.TaskId)-$Kind-$([DateTime]::UtcNow.ToString('yyyyMMddHHmmssfff')).md"
+    $path = Join-Path (Get-EvidenceDirectory) $name
+    $header = @(
+        "<!-- xueguo-evidence",
+        "task_id: $($Task.TaskId)",
+        "kind: $Kind",
+        "verdict: $verdict",
+        "produced_at: $([DateTime]::UtcNow.ToString('o'))",
+        "commit: $commit",
+        "producer: xueguo.ps1 ($Kind)",
+        "-->",
+        "",
+        "# $Title",
+        "",
+        "- Working directory: $WorkingDirectory",
+        "- Command: $DisplayCommand",
+        "- Exit code: $exitCode",
+        "- Duration ms: $($watch.ElapsedMilliseconds)",
+        "",
+        "## 结果摘要",
+        "",
+        '```text'
+    )
+    $footer = @('```', "", "## 日志尾部（最多 200 行）", "", '```text')
+    $body = $header + $summary + $footer + $tail + @('```')
+    Write-Task $path (($body -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine)
+    Write-Output "$Kind evidence: $path (exit code $exitCode)"
+    return [PSCustomObject]@{ Path = $path; ExitCode = $exitCode }
+}
+
+function Invoke-MavenVerification($Task) {
+    if ([string]::IsNullOrWhiteSpace($RepositoryPath)) { return $null }
+    $repo = [System.IO.Path]::GetFullPath($RepositoryPath)
+    if (-not (Test-Path -LiteralPath $repo -PathType Container)) { throw "RepositoryPath does not exist: $repo" }
+    if ($MavenArgs.Count -eq 0) { throw "MavenArgs is required when RepositoryPath is supplied." }
+    return (Invoke-ExternalVerification $Task "maven" "Maven Evidence" "mvn $($MavenArgs -join ' ')" $repo $repo "mvn" @($MavenArgs))
+}
+
+# 执行一份验证脚本（如验收冒烟脚本）并取证：脚本位于项目内，退出码为 0 才算通过。
+function Invoke-ScriptVerification($Task) {
+    if ([string]::IsNullOrWhiteSpace($ScriptPath)) { return $null }
+    $root = Get-ProjectRoot
+    $script = if ([System.IO.Path]::IsPathRooted($ScriptPath)) { [System.IO.Path]::GetFullPath($ScriptPath) } else { [System.IO.Path]::GetFullPath((Join-Path $root $ScriptPath)) }
+    if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { throw "ScriptPath does not exist: $script" }
+    $scriptArguments = @("-ExecutionPolicy", "Bypass", "-File", $script)
+    return (Invoke-ExternalVerification $Task "script" "Script Evidence" "powershell $($scriptArguments -join ' ')" $root $root "powershell" $scriptArguments)
+}
+
+function Get-RelativePath([string]$Base, [string]$Path) {
+    $baseFull = [System.IO.Path]::GetFullPath($Base).TrimEnd('\', '/')
+    $pathFull = [System.IO.Path]::GetFullPath($Path)
+    if ($pathFull.StartsWith($baseFull + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $pathFull.Substring($baseFull.Length + 1).Replace("\", "/")
+    }
+    return $pathFull
 }
 
 function Verify-Task {
     $task = Read-Task
     if ($task.Status -notin @("IMPLEMENTING", "VERIFYING", "TEST_EXECUTING")) { throw "Task must be IMPLEMENTING or VERIFYING before verify; actual status: $($task.Status)" }
-    Write-Task $task.Path (Set-TaskStatus $task.Content "VERIFYING" (Get-NextAction "VERIFYING"))
-    $ranMaven = Invoke-MavenVerification
-    if (-not $ranMaven) {
-        if ([string]::IsNullOrWhiteSpace($Evidence)) { throw "Provide Evidence or RepositoryPath with MavenArgs for verification." }
-        $evidencePath = if ([System.IO.Path]::IsPathRooted($Evidence)) { $Evidence } else { Join-Path (Get-ProjectRoot) $Evidence }
-        if (-not (Test-Path -LiteralPath $evidencePath)) { throw "Evidence file does not exist: $evidencePath" }
+
+    # 1. 范围比对：声明缺失则拒绝且状态不变；越界或需要升级则进入 BLOCKED。
+    $scope = Invoke-ScopeCheck $task
+    if ($scope.DeclarationError -ne "") { throw $scope.DeclarationError }
+    if ($scope.Violations.Count -gt 0) {
+        $list = ($scope.Violations | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+        $reason = "改动越出任务卡声明的范围：$($scope.Violations.Count) 个文件"
+        Enter-Blocked $task $reason "改动越出任务卡声明的范围，任务已进入 BLOCKED。扩大 scope_paths 后执行 route 重新路由：$([Environment]::NewLine)$list"
     }
-    $verificationValue = if ($ranMaven) { "mvn $($MavenArgs -join ' ') passed" } else { $Evidence }
-    $content = Set-YamlScalar $task.Content "verification" $verificationValue
+    if ($scope.UpgradeHits.Count -gt 0) {
+        $list = ($scope.UpgradeHits | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+        $reason = "L0/L1 任务改到了契约、SQL、ES 或 MQ 相关文件，需要升级变更级别"
+        Enter-Blocked $task $reason "L0/L1 任务改到了契约、SQL、ES 或 MQ 相关文件，任务已进入 BLOCKED。请在任务卡中把变更级别升级到 L2 或 L3 后执行 route 重新路由：$([Environment]::NewLine)$list"
+    }
+
+    # 2. 证据校验：Maven 模式或验证脚本模式由编排器自己执行并取证，否则校验调用方提供的工具证据。
+    $evidencePaths = @()
+    $run = $null
+    if (-not [string]::IsNullOrWhiteSpace($RepositoryPath)) {
+        $run = Invoke-MavenVerification $task
+    } elseif (-not [string]::IsNullOrWhiteSpace($ScriptPath)) {
+        $run = Invoke-ScriptVerification $task
+    }
+    if ($null -ne $run) {
+        $evidencePaths += $run.Path
+        if ($run.ExitCode -ne 0) { throw "Verification command failed with exit code $($run.ExitCode); evidence: $($run.Path)" }
+    } else {
+        $provided = @($Evidence | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($provided.Count -eq 0) { throw "Provide tool-produced Evidence files or RepositoryPath with MavenArgs for verification." }
+        $failures = @()
+        foreach ($item in $provided) {
+            $evidencePath = if ([System.IO.Path]::IsPathRooted($item)) { $item } else { Join-Path (Get-ProjectRoot) $item }
+            $evidencePaths += $evidencePath
+            $failures += @(Test-EvidenceFile $evidencePath $task $false)
+        }
+        if ($failures.Count -gt 0) {
+            $list = ($failures | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+            throw "证据校验未通过，任务状态不变：$([Environment]::NewLine)$list"
+        }
+    }
+
+    # 3. L2/L3 验收记录检查。
+    if ($task.ChangeLevel -in @("L2", "L3")) {
+        $acceptance = @(Test-AcceptanceRecord $task (Resolve-FeaturePath $task))
+        if ($acceptance.Count -gt 0) {
+            $list = ($acceptance | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+            throw "验收记录检查未通过，任务状态不变：$([Environment]::NewLine)$list"
+        }
+    }
+
+    $script:traceEvidence = $evidencePaths
+    $relative = @($evidencePaths | ForEach-Object { Get-RelativePath (Get-ProjectRoot) $_ })
+    $content = Set-YamlScalar $task.Content "verification" ($relative -join "; ")
     Write-Task $task.Path (Set-TaskStatus $content "VERIFIED" (Get-NextAction "VERIFIED"))
     Write-Output "Verification passed: $($task.TaskId) is VERIFIED."
 }
@@ -247,6 +778,17 @@ function Verify-Task {
 function Finish-Task {
     $task = Read-Task
     if ($task.Status -ne "VERIFIED") { throw "Task must be VERIFIED before finish; actual status: $($task.Status)" }
+    if ($task.ChangeLevel -in @("L2", "L3")) {
+        $featurePath = Resolve-FeaturePath $task
+        $testCasePath = Join-Path $featurePath "test-cases.md"
+        if (-not (Test-Path -LiteralPath $testCasePath -PathType Leaf)) {
+            throw "L2/L3 任务收尾前需要布隆用例及其执行结果：缺少 $testCasePath。先用 bloom-testcase-gen 生成用例，执行后回填执行结果。"
+        }
+        $testCases = Get-Content -LiteralPath $testCasePath -Raw -Encoding UTF8
+        if ($testCases -notmatch '(?im)^#{1,3}\s*执行结果') {
+            throw "L2/L3 任务收尾前需要布隆用例的执行结果：$testCasePath 中没有「执行结果」章节。执行用例后回填结果后再执行 finish。"
+        }
+    }
     $statusDir = Join-Path (Get-ProjectRoot) "status"
     if (-not (Test-Path -LiteralPath $statusDir)) { New-Item -ItemType Directory -Force -Path $statusDir | Out-Null }
     $reportPath = Join-Path $statusDir "$($task.TaskId)-finish.md"
@@ -260,6 +802,11 @@ function Finish-Task {
 ## Delivery gate
 
 The workflow runner observed a VERIFIED task state. Review changed files and remaining risks before release.
+
+## Evidence and trace
+
+- Evidence: $(Get-YamlScalar $task.Content "verification")
+- Trace: status/trace/$($task.TaskId).jsonl
 "@
     Write-Task $reportPath $report.TrimStart()
     Write-Task $task.Path (Set-TaskStatus $task.Content "FINISHED" (Get-NextAction "FINISHED"))
@@ -282,7 +829,8 @@ function Invoke-TestCases {
     Write-Output "Execute the test cases and report only failures; when done, run verify with evidence to return to VERIFIED (then finish again if needed)."
 }
 
-function Invoke-Advance {    for ($step = 0; $step -lt 10; $step++) {
+function Invoke-Advance {
+    for ($step = 0; $step -lt 10; $step++) {
         $task = Read-Task
         $status = $task.Status
         if ($status -eq "DRAFT") { Route-Task; continue }
@@ -298,10 +846,11 @@ function Invoke-Advance {    for ($step = 0; $step -lt 10; $step++) {
         }
         if ($status -eq "IMPLEMENTING") {
             $hasMaven = (-not [string]::IsNullOrWhiteSpace($RepositoryPath)) -and ($MavenArgs.Count -gt 0)
-            $hasEvidence = -not [string]::IsNullOrWhiteSpace($Evidence)
-            if ($hasMaven -or $hasEvidence) { Verify-Task; continue }
+            $hasScript = -not [string]::IsNullOrWhiteSpace($ScriptPath)
+            $hasEvidence = @($Evidence | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -gt 0
+            if ($hasMaven -or $hasScript -or $hasEvidence) { Verify-Task; continue }
             Write-Output "Advance stopped at IMPLEMENTING: finish the implementation first."
-            Write-Output "For verification, run advance again with -Evidence <file>, or -RepositoryPath <repo> -MavenArgs @(...)."
+            Write-Output "For verification, run advance again with tool-produced evidence in -Evidence <file>, -RepositoryPath <repo> -MavenArgs @(...), or -ScriptPath <verification script>."
             return
         }
         if ($status -eq "VERIFYING") { Verify-Task; continue }
@@ -320,16 +869,69 @@ function Invoke-Advance {    for ($step = 0; $step -lt 10; $step++) {
     throw "Advance exceeded the maximum number of state transitions; inspect the task with -Command status."
 }
 
-switch ($Command) {
-    "new" { New-Task }
-    "route" { Route-Task }
-    "next" { Show-Status }
-    "status" { Show-Status }
-    "spec-ready" { Mark-SpecReady }
-    "check" { Check-Task }
-    "start" { Start-Task }
-    "verify" { Verify-Task }
-    "finish" { Finish-Task }
-    "advance" { Invoke-Advance }
-    "test-cases" { Invoke-TestCases }
+# ---------------- 统一出口：每次调用写一行执行轨迹，被拒绝的调用也记录 ----------------
+
+try {
+    $headResult = Invoke-Git (Get-ProjectRoot) @("rev-parse", "--short", "HEAD")
+    if ($headResult.Ok) { $script:traceHead = $headResult.Text.Trim() }
+} catch {
+    $script:traceHead = ""
+}
+
+try {
+    if (-not [string]::IsNullOrWhiteSpace($TaskFile)) {
+        $existingPath = Resolve-TaskFile
+        if (Test-Path -LiteralPath $existingPath -PathType Leaf) {
+            $existingContent = Get-Content -LiteralPath $existingPath -Raw -Encoding UTF8
+            $script:traceTask = Get-YamlScalar $existingContent "task_id"
+            $script:traceBefore = Get-YamlScalar $existingContent "status"
+        }
+    }
+} catch {
+    $script:traceTask = ""
+    $script:traceBefore = ""
+}
+if ([string]::IsNullOrWhiteSpace($script:traceTask) -and -not [string]::IsNullOrWhiteSpace($TaskId)) {
+    $script:traceTask = "TASK-$($TaskId -replace '^TASK-', '')"
+}
+
+$caughtError = $null
+try {
+    switch ($Command) {
+        "new" { New-Task }
+        "route" { Route-Task }
+        "next" { Show-Status }
+        "status" { Show-Status }
+        "spec-ready" { Mark-SpecReady }
+        "check" { Check-Task }
+        "start" { Start-Task }
+        "verify" { Verify-Task }
+        "finish" { Finish-Task }
+        "advance" { Invoke-Advance }
+        "test-cases" { Invoke-TestCases }
+        "scope-check" { Show-ScopeCheck (Read-Task) }
+        "trace" { Show-Trace }
+    }
+} catch {
+    $caughtError = $_
+    $script:traceVerdict = "FAIL"
+    $script:traceReason = $_.Exception.Message
+}
+
+try {
+    if (-not [string]::IsNullOrWhiteSpace($script:traceTask)) {
+        $afterPath = if ([string]::IsNullOrWhiteSpace($TaskFile)) { Join-Path (Join-Path (Get-ProjectRoot) "tasks") "$($script:traceTask).yaml" } else { Resolve-TaskFile }
+        if (Test-Path -LiteralPath $afterPath -PathType Leaf) {
+            $script:traceAfter = Get-YamlScalar (Get-Content -LiteralPath $afterPath -Raw -Encoding UTF8) "status"
+        }
+    }
+} catch {
+    $script:traceAfter = $script:traceBefore
+}
+Write-Trace
+
+if ($null -ne $caughtError) { throw $caughtError }
+if ($script:traceFailed) {
+    Write-Output "执行轨迹未能写入，本次调用以失败结束，请检查 status 目录的写权限。"
+    exit 1
 }

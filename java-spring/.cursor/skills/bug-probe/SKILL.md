@@ -1,6 +1,6 @@
 ---
 name: bug-probe
-version: 1.1.0
+version: 1.2.0
 description: BUG 修复阶段读取本地规格并用真实接口复现和验证：对照 AC 确认预期行为、拿 token 打接口、比对前端必填字段、修复后重放回归。用户说 BUG 修复、复现、接口验证、字段返回 null 时触发。
 ---
 
@@ -29,13 +29,16 @@ BUG 修复不能只靠静态源码和日志分析。先读本地规格确认预�
 $env:XUEGUO_API_TOKEN = "<会话内获取，不写入任何文件>"
 powershell -ExecutionPolicy Bypass -File .cursor\skills\scripts\api-probe.ps1 `
   -ProbeFile <探针文件> -BaseUrl <测试环境地址> `
+  -TaskId TASK-<任务号> `
   -OutFile <证据目录>\<BUG标识>-probe-before.md
 ```
+
+`-TaskId` 让证据文件带上证据头（任务号、类型、结论、取证时间、提交号）。修复后的回归证据要用于编排器 `verify` 时必须带任务号，且取证时间晚于任务进入实现的时间。
 
 5. 把真实响应与规格预期和 BUG 期望比对：状态码、业务码、关键字段。有前端代码时，提取该页面消费的必填字段清单，逐字段检查是否存在、是否 `null`、类型和枚举是否符合预期；`null` 或缺失字段直接记入 BUG 卡 `api_probe.required_field_checks` 作为根因证据。
 6. 用探针结论和规格对照收敛根因，再做源码修复；修复不得违反现行 `AC-xxx`，源码推断与接口返回冲突时，以接口返回为准重新定位。
 7. 修复后重放同一探针文件，输出 `-probe-after.md` 证据，对比前后响应确认修复生效；规格判定为过时的，先更新 Spec 再收尾。
-8. 回填 BUG 卡 `api_probe` 段：`reproduced: API_REPRODUCED`、`verified_after_fix: API_VERIFIED`，探针证据文件作为编排器 `verify`/`advance -Evidence` 的证据（命令见 [toolbox](../shared/toolbox.md)）。
+8. 回填 BUG 卡 `api_probe` 段：`reproduced: API_REPRODUCED`、`verified_after_fix: API_VERIFIED`，探针证据文件作为编排器 `verify`/`advance -Evidence` 的证据（命令见 [toolbox](../shared/toolbox.md)）。编排器会校验证据头：空文件、没有证据头、结论不是通过、任务号不符、取证早于进入实现或取证后又有提交的证据都会被拒绝。
 
 ## 并发提示
 

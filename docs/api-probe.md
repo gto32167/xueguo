@@ -42,12 +42,14 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\scripts\api-probe.ps1 `
   -ProbeFile bugs\TAPD-1001-probe.json `
   -BaseUrl https://test.example.com `
   -TokenEnvName XUEGUO_API_TOKEN `
+  -TaskId TASK-1001 `
   -OutFile status\TAPD-1001-probe-before.md
 ```
 
 - token 通过环境变量或凭据文件传入，不出现在命令行参数。
 - 脚本输出状态码、耗时、脱敏响应摘要和必填字段检查表，verdict 为 `API_PROBE_PASS`、`API_PROBE_FAIL` 或 `API_PROBE_ERROR`。
 - `required_fields` 支持点路径和数组下标，例如 `data.orderNo`、`data.items[0].skuName`。
+- 传入 `-TaskId` 后，证据文件开头会写入证据头（任务号、类型、结论、取证时间、提交号）。不传时证据没有证据头，不能用于编排器的 `verify`，脚本会给出警告。
 
 ## 前端字段比对
 
@@ -60,6 +62,7 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\scripts\api-probe.ps1 `
 ## 证据与标记
 
 - 修复前的探针响应是复现证据，标记 `API_REPRODUCED`；修复后重放同一探针的响应是回归证据，标记 `API_VERIFIED`。
-- 探针证据回填 BUG 卡 `api_probe` 段，并作为 `verify` 命令的 Evidence 文件。
+- 探针证据回填 BUG 卡 `api_probe` 段。修复后的探针证据带任务号时，可以作为 `verify` 命令的 `-Evidence` 文件；编排器会校验证据头，取证时间必须晚于任务进入实现的时间，取证之后不能再有新的提交。
+- 修复前的探针证据（`API_REPRODUCED`）用于说明问题，结论不是通过，不能作为验证证据。
 - 证据标记体系在 `MOCK_VERIFIED`、`CONTRACT_VERIFIED`、`SANDBOX_VERIFIED`、`RELEASE_VERIFIED` 基础上增加 `API_REPRODUCED` 和 `API_VERIFIED`，不能互相冒充。
 - 拿不到 token 或环境不可用时，退回静态分析路线，并在 `unverified_risks` 写明"未做接口验证"及原因；不允许把静态推断写成接口结论。

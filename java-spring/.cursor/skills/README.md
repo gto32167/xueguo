@@ -25,6 +25,7 @@
 | BUG 修复、复现、接口探针 | `bug-probe` |
 | verify、验收、编译测试 | `feature-verify` |
 | finish、交付、收尾 | `feature-finish` |
+| 【看链路】、查轨迹、任务回放、审查某个任务做了什么 | `trace-viewer` |
 | learn、复盘沉淀 | `workflow-learn` |
 
 ## 公共引用

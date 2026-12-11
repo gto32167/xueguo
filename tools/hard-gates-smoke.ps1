@@ -1,0 +1,425 @@
+param(
+    [string]$Runner = "",
+    [string]$FrameworkRoot = "",
+    [string]$WorkDirectory = "",
+    [switch]$KeepWork
+)
+
+# Acceptance smoke test for the hard-gates feature of the workflow runner.
+# Every check builds a disposable Git repository under the work directory and
+# drives the real runner against it. The script itself contains ASCII only so
+# Windows PowerShell 5.1 can read it without a byte order mark.
+# Exit code 0 means every check passed; 1 means at least one check failed.
+
+$ErrorActionPreference = "Continue"
+
+if ([string]::IsNullOrWhiteSpace($Runner)) { $Runner = Join-Path $PSScriptRoot "xueguo.ps1" }
+if ([string]::IsNullOrWhiteSpace($FrameworkRoot)) { $FrameworkRoot = Split-Path -Parent $PSScriptRoot }
+$Runner = [System.IO.Path]::GetFullPath($Runner)
+$FrameworkRoot = [System.IO.Path]::GetFullPath($FrameworkRoot)
+if ([string]::IsNullOrWhiteSpace($WorkDirectory)) { $WorkDirectory = Join-Path $env:TEMP ("xueguo-smoke-" + [Guid]::NewGuid().ToString("N")) }
+$WorkDirectory = [System.IO.Path]::GetFullPath($WorkDirectory)
+
+$script:results = @()
+$script:calls = @{}
+$utf8Bom = New-Object System.Text.UTF8Encoding($true)
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Check([string]$Name, [bool]$Ok, [string]$Detail) {
+    $script:results += [PSCustomObject]@{ Name = $Name; Ok = $Ok; Detail = $Detail }
+    $mark = "PASS"
+    if (-not $Ok) { $mark = "FAIL" }
+    Write-Output "$mark  $Name  $Detail"
+}
+
+function Run([string[]]$RunnerArguments) {
+    $joined = $RunnerArguments -join " "
+    $idMatch = [regex]::Match($joined, "TASK-(\d+)\.yaml")
+    if (-not $idMatch.Success) { $idMatch = [regex]::Match($joined, "-TaskId (\d+)") }
+    if ($idMatch.Success) {
+        $key = $idMatch.Groups[1].Value
+        if (-not $script:calls.ContainsKey($key)) { $script:calls[$key] = 0 }
+        $script:calls[$key] = $script:calls[$key] + 1
+    }
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $out = @(& powershell -ExecutionPolicy Bypass -File $Runner @RunnerArguments 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    return [PSCustomObject]@{ Code = $code; Text = ($out -join "`n") }
+}
+
+function Invoke-SmokeGit([string]$Directory, [string[]]$GitArguments) {
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $out = @(& git -C $Directory -c core.autocrlf=false -c core.quotepath=false @GitArguments 2>&1 | ForEach-Object { "$_" })
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    return [PSCustomObject]@{ Code = $code; Text = ($out -join "`n") }
+}
+
+function Get-TaskPath([string]$Project, [string]$Id) { return (Join-Path $Project ("tasks\TASK-" + $Id + ".yaml")) }
+
+function Get-TaskField([string]$Path, [string]$Key) {
+    $content = [System.IO.File]::ReadAllText($Path, $utf8Bom)
+    $match = [regex]::Match($content, "(?m)^" + [regex]::Escape($Key) + ":[ \t]*(\S*)")
+    if (-not $match.Success) { return "" }
+    return $match.Groups[1].Value
+}
+
+function Set-TaskField([string]$Path, [string]$Key, [string]$Value) {
+    $content = [System.IO.File]::ReadAllText($Path, $utf8Bom)
+    $pattern = "(?m)^" + [regex]::Escape($Key) + ":[ \t]*.*$"
+    if ([regex]::IsMatch($content, $pattern)) {
+        $content = [regex]::Replace($content, $pattern, ($Key + ": " + $Value), 1)
+    } else {
+        $content = $content.TrimEnd() + "`r`n" + $Key + ": " + $Value + "`r`n"
+    }
+    [System.IO.File]::WriteAllText($Path, $content, $utf8Bom)
+}
+
+function Add-ScopePath([string]$Path, [string]$Pattern) {
+    $content = [System.IO.File]::ReadAllText($Path, $utf8Bom)
+    if ($content -match "(?m)^scope_paths: \[\]\s*$") {
+        $content = [regex]::Replace($content, "(?m)^scope_paths: \[\]\s*$", "scope_paths:`r`n  - " + $Pattern, 1)
+    } else {
+        $content = [regex]::Replace($content, "(?m)^(scope_paths:[ \t]*\r?\n)", ('${1}' + "  - " + $Pattern + "`r`n"), 1)
+    }
+    [System.IO.File]::WriteAllText($Path, $content, $utf8Bom)
+}
+
+function New-Evidence([string]$Path, [string]$TaskId, [string]$Kind, [string]$Verdict, [string]$ProducedAt, [string]$Commit) {
+    $text = "<!-- xueguo-evidence`ntask_id: $TaskId`nkind: $Kind`nverdict: $Verdict`nproduced_at: $ProducedAt`ncommit: $Commit`nproducer: smoke`n-->`n`n# Smoke Evidence`nbody`n"
+    [System.IO.File]::WriteAllText($Path, $text, $utf8NoBom)
+}
+
+function New-Project([string]$Name) {
+    $project = Join-Path $WorkDirectory $Name
+    New-Item -ItemType Directory -Force -Path (Join-Path $project "src") | Out-Null
+    [void](Invoke-SmokeGit $project @("init"))
+    [void](Invoke-SmokeGit $project @("config", "user.email", "smoke@example.com"))
+    [void](Invoke-SmokeGit $project @("config", "user.name", "smoke"))
+    [void](Invoke-SmokeGit $project @("config", "commit.gpgsign", "false"))
+    [System.IO.File]::WriteAllText((Join-Path $project "src\a.txt"), "a`n", $utf8NoBom)
+    [void](Invoke-SmokeGit $project @("add", "."))
+    [void](Invoke-SmokeGit $project @("commit", "-m", "init"))
+    return $project
+}
+
+function Get-EvidenceFiles([string]$Project, [string]$Pattern) {
+    $directory = Join-Path $Project "status\evidence"
+    if (-not (Test-Path -LiteralPath $directory)) { return @() }
+    return @(Get-ChildItem -LiteralPath $directory -Filter $Pattern | Sort-Object LastWriteTime)
+}
+
+function Test-EvidenceHeader([string]$Path, [string]$Kind, [string]$Verdict) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -TotalCount 8)
+    if ($lines.Count -lt 8) { return $false }
+    return ($lines[0] -match "xueguo-evidence") -and ($lines[2] -eq ("kind: " + $Kind)) -and ($lines[3] -eq ("verdict: " + $Verdict))
+}
+
+function Get-Trace([string]$Project, [string]$Id) {
+    $path = Join-Path $Project ("status\trace\TASK-" + $Id + ".jsonl")
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
+    $records = @()
+    foreach ($line in (Get-Content -LiteralPath $path -Encoding UTF8)) {
+        if (-not [string]::IsNullOrWhiteSpace($line)) { $records += ($line | ConvertFrom-Json) }
+    }
+    return $records
+}
+
+function Set-VerifyRows([string]$Path, [string]$EvidenceReference, [string]$SkipId) {
+    $pass = [string]([char]0x901A) + [string]([char]0x8FC7)
+    $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8)
+    $output = @()
+    foreach ($line in $lines) {
+        $row = [regex]::Match($line, "^\|\s*(AC-\d+)\s*\|")
+        if ($row.Success -and $row.Groups[1].Value -ne $SkipId) {
+            $cells = @($line.Split('|') | ForEach-Object { $_.Trim() })
+            if ($cells.Count -ge 6) {
+                $cells[3] = $pass
+                $cells[4] = $EvidenceReference
+                $line = ($cells -join " | ").Trim()
+            }
+        }
+        $output += $line
+    }
+    [System.IO.File]::WriteAllText($Path, (($output -join "`r`n") + "`r`n"), $utf8Bom)
+}
+
+function Set-VerifyContext([string]$Path, [string]$LabelRegex, [string]$Value) {
+    $content = [System.IO.File]::ReadAllText($Path, $utf8Bom)
+    $pattern = "(?m)^(\s*-\s*" + $LabelRegex + "\s*[\uFF1A:]\s*).*$"
+    $content = [regex]::Replace($content, $pattern, ('${1}' + $Value), 1)
+    [System.IO.File]::WriteAllText($Path, $content, $utf8Bom)
+}
+
+if (Test-Path -LiteralPath $WorkDirectory) { Remove-Item -LiteralPath $WorkDirectory -Recurse -Force -Confirm:$false }
+New-Item -ItemType Directory -Force -Path $WorkDirectory | Out-Null
+$cleanup = $true
+if ($KeepWork) { $cleanup = $false }
+
+try {
+    # ---------- Project 1: L1 task, evidence validation, scope check ----------
+    $project = New-Project "p1"
+    $task = Get-TaskPath $project "1001"
+
+    $r = Run @("-ProjectRoot", $project, "-Command", "new", "-TaskId", "2000", "-Title", "no owner", "-ChangeLevel", "L0")
+    Check "AC-017" (($r.Code -ne 0) -and -not (Test-Path -LiteralPath (Get-TaskPath $project "2000"))) "new without owner is rejected and creates no task file"
+
+    $r = Run @("-ProjectRoot", $project, "-Command", "new", "-TaskId", "1001", "-Title", "smoke L1", "-ChangeLevel", "L1", "-Owner", "smoke-owner", "-ScopePaths", "src/**")
+    Check "setup" ($r.Code -eq 0) "create L1 task with owner and scope"
+    # advance runs L0/L1 tasks all the way to IMPLEMENTING, so use route + check to stop at READY_TO_IMPLEMENT.
+    $r = Run @("-ProjectRoot", $project, "-Command", "route", "-TaskFile", "tasks\TASK-1001.yaml")
+    $r = Run @("-ProjectRoot", $project, "-Command", "check", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $task "status") -eq "READY_TO_IMPLEMENT")) "route and check stop the L1 task at READY_TO_IMPLEMENT"
+
+    Set-TaskField $task "owner" "null"
+    $r = Run @("-ProjectRoot", $project, "-Command", "start", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "AC-016" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "READY_TO_IMPLEMENT")) "start is rejected while owner is empty"
+    Set-TaskField $task "owner" "smoke-owner"
+    $r = Run @("-ProjectRoot", $project, "-Command", "start", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "start records implementing_at and enters IMPLEMENTING"
+
+    $head = (Invoke-SmokeGit $project @("rev-parse", "HEAD")).Text.Trim()
+    $implementingAt = Get-TaskField $task "implementing_at"
+    Check "setup" (-not [string]::IsNullOrWhiteSpace($implementingAt)) "implementing_at is written by start"
+
+    $empty = Join-Path $project "status\TASK-1001-empty.txt"
+    [System.IO.File]::WriteAllText($empty, "", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-empty.txt")
+    Check "AC-001" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "zero-byte evidence is rejected, status unchanged"
+    Check "SM-001" ($r.Code -ne 0) "the 2026-12-11 zero-byte repro no longer reaches VERIFIED"
+
+    $plain = Join-Path $project "status\TASK-1001-plain.txt"
+    [System.IO.File]::WriteAllText($plain, "plain text without header`n", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-plain.txt")
+    Check "AC-002" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "evidence without header is rejected"
+
+    $now = [DateTime]::UtcNow.ToString("o")
+    New-Evidence (Join-Path $project "status\TASK-1001-fail.md") "TASK-1001" "api-probe" "FAIL" $now $head
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-fail.md")
+    Check "AC-003" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "evidence with FAIL verdict is rejected"
+
+    New-Evidence (Join-Path $project "status\TASK-1001-other.md") "TASK-9999" "api-probe" "PASS" $now $head
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-other.md")
+    Check "AC-004" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "evidence of another task is rejected"
+
+    $earlier = ([DateTimeOffset]::Parse($implementingAt)).AddMinutes(-1).ToString("o")
+    New-Evidence (Join-Path $project "status\TASK-1001-early.md") "TASK-1001" "api-probe" "PASS" $earlier $head
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-early.md")
+    Check "AC-005" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "IMPLEMENTING")) "evidence taken before implementing_at is rejected"
+
+    $valid = Join-Path $project "status\TASK-1001-valid.md"
+    New-Evidence $valid "TASK-1001" "api-probe" "PASS" ([DateTime]::UtcNow.ToString("o")) $head
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-valid.md")
+    Check "AC-007" (($r.Code -eq 0) -and ((Get-TaskField $task "status") -eq "VERIFIED")) "valid tool evidence advances the task to VERIFIED"
+
+    [void](Invoke-SmokeGit $project @("commit", "--allow-empty", "-m", "after evidence"))
+    $r = Run @("-ProjectRoot", $project, "-Command", "test-cases", "-TaskFile", "tasks\TASK-1001.yaml", "-Auto")
+    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $task "status") -eq "TEST_EXECUTING")) "test-cases moves the task to TEST_EXECUTING"
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-valid.md")
+    Check "AC-006" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "TEST_EXECUTING")) "evidence followed by a new commit is rejected"
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $project "other") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $project "other\b.txt"), "b`n", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $project, "-Command", "scope-check", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "scope-check" $r.Code -ne 0 "scope-check reports the out-of-scope file with a non-zero exit code"
+    New-Evidence (Join-Path $project "status\TASK-1001-valid2.md") "TASK-1001" "api-probe" "PASS" ([DateTime]::UtcNow.ToString("o")) ((Invoke-SmokeGit $project @("rev-parse", "HEAD")).Text.Trim())
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-valid2.md")
+    $blockedTrace = @(Get-Trace $project "1001")[-1]
+    Check "AC-011" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "BLOCKED") -and ($r.Text -match "other/b\.txt")) "out-of-scope change blocks the task and lists the file"
+    Remove-Item -LiteralPath (Join-Path $project "other") -Recurse -Force -Confirm:$false
+    $r = Run @("-ProjectRoot", $project, "-Command", "route", "-TaskFile", "tasks\TASK-1001.yaml")
+    $r = Run @("-ProjectRoot", $project, "-Command", "advance", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "setup" ((Get-TaskField $task "status") -eq "IMPLEMENTING") "task returns to IMPLEMENTING after re-route"
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $project "sql") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $project "sql\x.sql"), "select 1;`n", $utf8NoBom)
+    Add-ScopePath $task "sql/**"
+    New-Evidence (Join-Path $project "status\TASK-1001-valid3.md") "TASK-1001" "api-probe" "PASS" ([DateTime]::UtcNow.ToString("o")) ((Invoke-SmokeGit $project @("rev-parse", "HEAD")).Text.Trim())
+    $r = Run @("-ProjectRoot", $project, "-Command", "verify", "-TaskFile", "tasks\TASK-1001.yaml", "-Evidence", "status\TASK-1001-valid3.md")
+    $upgradeTrace = @(Get-Trace $project "1001")[-1]
+    $upgradeReason = ""
+    if ($null -ne $upgradeTrace) { $upgradeReason = [string]$upgradeTrace.reason }
+    Check "AC-012" (($r.Code -ne 0) -and ((Get-TaskField $task "status") -eq "BLOCKED") -and ($upgradeReason -match "L0/L1")) "L1 task touching SQL is blocked and asked to upgrade"
+    Remove-Item -LiteralPath (Join-Path $project "sql") -Recurse -Force -Confirm:$false
+    $r = Run @("-ProjectRoot", $project, "-Command", "route", "-TaskFile", "tasks\TASK-1001.yaml")
+    $r = Run @("-ProjectRoot", $project, "-Command", "scope-check", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "scope-check" ($r.Code -eq 0) "scope-check passes once the changes are back inside the declared scope"
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $project ".workbuddy\memory") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $project ".workbuddy\memory\notes.md"), "host memory`n", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $project, "-Command", "scope-check", "-TaskFile", "tasks\TASK-1001.yaml")
+    Check "scope-exempt" ($r.Code -eq 0) "host session memory under .workbuddy is not counted as a change"
+    Remove-Item -LiteralPath (Join-Path $project ".workbuddy") -Recurse -Force -Confirm:$false
+
+    $r = Run @("-ProjectRoot", $project, "-Command", "trace", "-TaskFile", "tasks\TASK-1001.yaml")
+    $records = @(Get-Trace $project "1001")
+    $failed = @($records | Where-Object { $_.verdict -eq "FAIL" })
+    $rejected = @($failed | Where-Object { -not [string]::IsNullOrWhiteSpace($_.reason) -and $_.status_before -eq $_.status_after })
+    $expectedCalls = $script:calls["1001"]
+    Check "AC-010" (($r.Code -eq 0) -and ($r.Text -match "verify") -and ($failed.Count -ge 6) -and ($rejected.Count -ge 5) -and ($records.Count -eq $expectedCalls)) ("trace replays {0} calls in order, {1} rejected with a reason (expected {2} calls)" -f $records.Count, $rejected.Count, $expectedCalls)
+    Check "SM-002" (($r.Code -eq 0) -and ($records.Count -eq $expectedCalls)) "one command replays the whole call chain of the task"
+
+    $orphan = Join-Path $project "tasks\TASK-7777.yaml"
+    [System.IO.File]::WriteAllText($orphan, "task_id: TASK-7777`nstatus: DRAFT`n", $utf8Bom)
+    $r = Run @("-ProjectRoot", $project, "-Command", "trace", "-TaskFile", "tasks\TASK-7777.yaml")
+    Check "trace-empty" (($r.Code -eq 0) -and (-not [string]::IsNullOrWhiteSpace($r.Text))) "trace on a task without records exits with code 0"
+
+    # ---------- Project 2: Maven evidence ----------
+    $mavenProject = New-Project "p2"
+    $mavenHome = Join-Path $WorkDirectory "mvn-ok"
+    New-Item -ItemType Directory -Force -Path $mavenHome | Out-Null
+    $pom = '<?xml version="1.0" encoding="UTF-8"?>' + "`n" +
+        '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>' +
+        '<groupId>smoke</groupId><artifactId>smoke</artifactId><version>1</version></project>'
+    [System.IO.File]::WriteAllText((Join-Path $mavenHome "pom.xml"), $pom, $utf8NoBom)
+    $mavenBad = Join-Path $WorkDirectory "mvn-bad"
+    New-Item -ItemType Directory -Force -Path $mavenBad | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $mavenBad "pom.xml"), "<project><broken>", $utf8NoBom)
+
+    [void](Run @("-ProjectRoot", $mavenProject, "-Command", "new", "-TaskId", "1002", "-Title", "maven", "-ChangeLevel", "L0", "-Owner", "smoke-owner", "-ScopePaths", "src/**"))
+    [void](Run @("-ProjectRoot", $mavenProject, "-Command", "advance", "-TaskFile", "tasks\TASK-1002.yaml"))
+    $mavenTask = Get-TaskPath $mavenProject "1002"
+    $r = Run @("-ProjectRoot", $mavenProject, "-Command", "verify", "-TaskFile", "tasks\TASK-1002.yaml", "-RepositoryPath", $mavenHome, "-MavenArgs", "validate")
+    $mavenEvidence = @(Get-EvidenceFiles $mavenProject "TASK-1002-maven-*.md")[-1]
+    $mavenEvidenceOk = $false
+    if ($null -ne $mavenEvidence) {
+        $mavenEvidenceOk = (Test-EvidenceHeader $mavenEvidence.FullName "maven" "PASS") -and ((Get-Content -LiteralPath $mavenEvidence.FullName -Raw) -match "Exit code: 0")
+    }
+    Check "AC-008" (($r.Code -eq 0) -and ((Get-TaskField $mavenTask "status") -eq "VERIFIED") -and $mavenEvidenceOk) "Maven mode writes headered evidence with exit code and log tail"
+
+    [void](Run @("-ProjectRoot", $mavenProject, "-Command", "test-cases", "-TaskFile", "tasks\TASK-1002.yaml", "-Auto"))
+    $r = Run @("-ProjectRoot", $mavenProject, "-Command", "verify", "-TaskFile", "tasks\TASK-1002.yaml", "-RepositoryPath", $mavenBad, "-MavenArgs", "validate")
+    $mavenFailEvidence = @(Get-EvidenceFiles $mavenProject "TASK-1002-maven-*.md")[-1]
+    $mavenFailOk = $false
+    if ($null -ne $mavenFailEvidence) { $mavenFailOk = Test-EvidenceHeader $mavenFailEvidence.FullName "maven" "FAIL" }
+    Check "maven-fail" (($r.Code -ne 0) -and ((Get-TaskField $mavenTask "status") -eq "TEST_EXECUTING") -and $mavenFailOk) "failed Maven run keeps FAIL evidence and does not verify"
+
+    # ---------- Project 3: verification script evidence ----------
+    $scriptProject = New-Project "p3"
+    New-Item -ItemType Directory -Force -Path (Join-Path $scriptProject "tools") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $scriptProject "tools\ok.ps1"), "Write-Output 'smoke ok'`nexit 0`n", $utf8NoBom)
+    [System.IO.File]::WriteAllText((Join-Path $scriptProject "tools\fail.ps1"), "Write-Output 'smoke failed'`nexit 3`n", $utf8NoBom)
+    [void](Run @("-ProjectRoot", $scriptProject, "-Command", "new", "-TaskId", "1003", "-Title", "script", "-ChangeLevel", "L0", "-Owner", "smoke-owner", "-ScopePaths", "**"))
+    [void](Run @("-ProjectRoot", $scriptProject, "-Command", "advance", "-TaskFile", "tasks\TASK-1003.yaml"))
+    $scriptTask = Get-TaskPath $scriptProject "1003"
+    $r = Run @("-ProjectRoot", $scriptProject, "-Command", "verify", "-TaskFile", "tasks\TASK-1003.yaml", "-ScriptPath", "tools\ok.ps1")
+    $scriptEvidence = @(Get-EvidenceFiles $scriptProject "TASK-1003-script-*.md")[-1]
+    $scriptEvidenceOk = $false
+    if ($null -ne $scriptEvidence) { $scriptEvidenceOk = (Test-EvidenceHeader $scriptEvidence.FullName "script" "PASS") -and ((Get-Content -LiteralPath $scriptEvidence.FullName -Raw) -match "smoke ok") }
+    Check "AC-019" (($r.Code -eq 0) -and ((Get-TaskField $scriptTask "status") -eq "VERIFIED") -and $scriptEvidenceOk) "verification script mode writes headered evidence with the script output"
+    [void](Run @("-ProjectRoot", $scriptProject, "-Command", "test-cases", "-TaskFile", "tasks\TASK-1003.yaml", "-Auto"))
+    $r = Run @("-ProjectRoot", $scriptProject, "-Command", "verify", "-TaskFile", "tasks\TASK-1003.yaml", "-ScriptPath", "tools\fail.ps1")
+    $scriptFailEvidence = @(Get-EvidenceFiles $scriptProject "TASK-1003-script-*.md")[-1]
+    $scriptFailOk = $false
+    if ($null -ne $scriptFailEvidence) { $scriptFailOk = Test-EvidenceHeader $scriptFailEvidence.FullName "script" "FAIL" }
+    Check "script-fail" (($r.Code -ne 0) -and ((Get-TaskField $scriptTask "status") -eq "TEST_EXECUTING") -and $scriptFailOk) "failing verification script keeps FAIL evidence and does not verify"
+
+    # ---------- Project 4: L2 acceptance record and bloom gate ----------
+    $l2Project = New-Project "p4"
+    $featureSource = Join-Path $FrameworkRoot "java-spring\docs\features\hard-gates"
+    $featureTarget = Join-Path $l2Project "docs\features\demo"
+    New-Item -ItemType Directory -Force -Path $featureTarget | Out-Null
+    Get-ChildItem -LiteralPath $featureSource -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $featureTarget }
+    Copy-Item -LiteralPath (Join-Path $FrameworkRoot "java-spring\docs\constitution.md") -Destination (Join-Path $l2Project "docs\constitution.md")
+    # 合成初始验收记录与布隆夹具：不依赖源目录 verify.md / test-cases.md 的实时内容（源文件会随实现进度回填）。
+    $pending = -join @([char]0x672A, [char]0x6267, [char]0x884C)
+    $pendingValue = -join @([char]0x5F85, [char]0x5B9E, [char]0x73B0, [char]0x540E, [char]0x767B, [char]0x8BB0)
+    $implLabel = -join @([char]0x5B9E, [char]0x73B0, [char]0x4E0A, [char]0x4E0B, [char]0x6587)
+    $verLabel = -join @([char]0x9A8C, [char]0x8BC1, [char]0x4E0A, [char]0x4E0B, [char]0x6587)
+    $fullColon = [string][char]0xFF1A
+    $verifyPath = Join-Path $featureTarget "verify.md"
+    $fixtureVerify = @("# Verify: demo", "", "## Acceptance Criteria mapping", "")
+    $specText = [System.IO.File]::ReadAllText((Join-Path $featureTarget "spec.md"), $utf8Bom)
+    $ids = @([regex]::Matches($specText, "\b(?:AC|SM)-\d+\b") | ForEach-Object { $_.Value } | Sort-Object -Unique)
+    foreach ($id in $ids) { $fixtureVerify += ("| {0} | probe | $pending | $pendingValue | none |" -f $id) }
+    $fixtureVerify += @("", "## Constitution", "", "| principle | result |", "|---|---|", "| p | ok |", "",
+        "## routing", "", "- $implLabel$fullColon$pendingValue", "- $verLabel$fullColon$pendingValue", "")
+    [System.IO.File]::WriteAllText($verifyPath, (($fixtureVerify -join "`r`n") + "`r`n"), $utf8Bom)
+    $demoTestCase = Join-Path $featureTarget "test-cases.md"
+    if (Test-Path -LiteralPath $demoTestCase) { Remove-Item -LiteralPath $demoTestCase -Force -Confirm:$false }
+
+    [void](Run @("-ProjectRoot", $l2Project, "-Command", "new", "-TaskId", "2001", "-Title", "L2 acceptance", "-ChangeLevel", "L2", "-Owner", "smoke-owner", "-ScopePaths", "docs/**"))
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "advance", "-TaskFile", "tasks\TASK-2001.yaml", "-FeatureRoot", "docs\features\demo")
+    $l2Task = Get-TaskPath $l2Project "2001"
+    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING")) "L2 advance reaches IMPLEMENTING through spec-ready and check"
+    $checkEvidence = @(Get-EvidenceFiles $l2Project "TASK-2001-feature-check-*.md")[-1]
+    $checkOk = $false
+    if ($null -ne $checkEvidence) { $checkOk = Test-EvidenceHeader $checkEvidence.FullName "feature-check" "PASS" }
+    Check "AC-009" $checkOk "check stores the feature gate result as headered evidence"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "check", "-TaskFile", "tasks\TASK-2001.yaml", "-FeatureRoot", "docs\features\demo")
+    Check "check-idempotent" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING")) "re-running check on an IMPLEMENTING task keeps the status"
+
+    $l2Head = (Invoke-SmokeGit $l2Project @("rev-parse", "HEAD")).Text.Trim()
+    New-Evidence (Join-Path $l2Project "status\TASK-2001-probe.md") "TASK-2001" "api-probe" "PASS" ([DateTime]::UtcNow.ToString("o")) $l2Head
+    $verifyPath = Join-Path $featureTarget "verify.md"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "AC-013a" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ($r.Text -match "AC-001")) "unexecuted acceptance rows are rejected and listed"
+
+    $reference = "status/evidence/" + $checkEvidence.Name
+    Set-VerifyRows $verifyPath $reference "AC-003"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "AC-013b" (($r.Code -ne 0) -and ($r.Text -match "AC-003") -and ($r.Text -notmatch "AC-001 ")) "a single unexecuted acceptance row is rejected by its id"
+
+    Set-VerifyRows $verifyPath $reference "none"
+    $implementerLabel = "\u5B9E\u73B0\u4E0A\u4E0B\u6587"
+    $verifierLabel = "\u9A8C\u8BC1\u4E0A\u4E0B\u6587"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "AC-014a" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ($r.Text -notmatch "AC-\d+ ")) "missing verifier context is rejected"
+
+    Set-VerifyContext $verifyPath $implementerLabel "session-implementer"
+    Set-VerifyContext $verifyPath $verifierLabel "session-implementer"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "AC-014b" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING")) "identical implementer and verifier contexts are rejected"
+
+    Set-VerifyContext $verifyPath $verifierLabel "session-verifier"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "acceptance-pass" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "complete acceptance record verifies the L2 task"
+
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "finish", "-TaskFile", "tasks\TASK-2001.yaml")
+    Check "AC-015a" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "finish is rejected without the bloom test-case file"
+    $testCasePath = Join-Path $featureTarget "test-cases.md"
+    [System.IO.File]::WriteAllText($testCasePath, "# Bloom Test Cases`n`n| case | note |`n|---|---|`n| TC-1 | x |`n", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "finish", "-TaskFile", "tasks\TASK-2001.yaml")
+    Check "AC-015b" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "finish is rejected when the test-case file has no execution result"
+    $resultHeading = [string]([char]0x6267) + [string]([char]0x884C) + [string]([char]0x7ED3) + [string]([char]0x679C)
+    [System.IO.File]::AppendAllText($testCasePath, ("## " + $resultHeading + "`n`n| case | result |`n|---|---|`n| TC-1 | pass |`n"), $utf8NoBom)
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "finish", "-TaskFile", "tasks\TASK-2001.yaml")
+    Check "AC-015c" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "FINISHED")) "finish succeeds once the bloom execution result is recorded"
+
+    # ---------- Framework self-check reads VERSION ----------
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $validateOutput = @(& powershell -ExecutionPolicy Bypass -File (Join-Path $FrameworkRoot "tools\validate.ps1") 2>&1 | ForEach-Object { "$_" })
+    $validateCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    $realVersion = ([System.IO.File]::ReadAllText((Join-Path $FrameworkRoot "VERSION"))).Trim()
+    Check "SM-003" (($validateCode -eq 0) -and (($validateOutput -join "`n") -match ("PASS: Xueguo Framework " + [regex]::Escape($realVersion)))) ("framework self-check passes and prints the VERSION value " + $realVersion)
+
+    $frameworkCopy = Join-Path $WorkDirectory "framework"
+    New-Item -ItemType Directory -Force -Path $frameworkCopy | Out-Null
+    foreach ($item in @("tools", "docs", "templates", "java-spring", "LICENSE", "README.md", "VERSION")) {
+        Copy-Item -LiteralPath (Join-Path $FrameworkRoot $item) -Destination $frameworkCopy -Recurse
+    }
+    [System.IO.File]::WriteAllText((Join-Path $frameworkCopy "VERSION"), "9.9.9", $utf8NoBom)
+    $ErrorActionPreference = "Continue"
+    $copyOutput = @(& powershell -ExecutionPolicy Bypass -File (Join-Path $frameworkCopy "tools\validate.ps1") 2>&1 | ForEach-Object { "$_" })
+    $copyCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check "AC-018" (($copyCode -eq 0) -and (($copyOutput -join "`n") -match "PASS: Xueguo Framework 9\.9\.9")) "self-check output follows the VERSION file instead of a hard-coded value"
+} catch {
+    Check "harness" $false ("unexpected harness failure: " + $_.Exception.Message)
+} finally {
+    if ($cleanup -and (Test-Path -LiteralPath $WorkDirectory)) { Remove-Item -LiteralPath $WorkDirectory -Recurse -Force -Confirm:$false }
+}
+
+$failedCount = @($script:results | Where-Object { -not $_.Ok }).Count
+Write-Output ("SUMMARY  total={0} failed={1}" -f $script:results.Count, $failedCount)
+if ($failedCount -gt 0) {
+    $script:results | Where-Object { -not $_.Ok } | ForEach-Object { Write-Output ("  failed: " + $_.Name + " - " + $_.Detail) }
+    exit 1
+}
+exit 0

@@ -1,0 +1,54 @@
+﻿schema_version: 2
+task_id: TASK-1100
+title: "hard-gates: evidence validation, trace and scope check"
+change_level: L2
+requirement_id: N/A
+requirement_version: N/A
+status: FINISHED
+owner: 用户
+execution:
+  executor: AI
+  uncertainty: MEDIUM
+  reason: "Workflow runner task"
+  system_automation: []
+  human_gate:
+    required: false
+    owner: 用户
+    reason: "用户已按默认口径裁决（OQ-001 无过渡期、OQ-002 自报标识检查）并批准实现"
+repositories:
+  - name: xueguo
+    branch: main
+    base_commit: ac5b7a8
+    changed_modules: []
+scope_paths:
+  - tools/xueguo.ps1
+  - tools/validate.ps1
+  - tools/install.ps1
+  - tools/upgrade.ps1
+  - tools/hard-gates-smoke.ps1
+  - java-spring/.cursor/skills/**
+  - java-spring/docs/features/**
+  - templates/**
+  - docs/**
+  - projects/**
+  - README.md
+  - CHANGELOG.md
+  - VERSION
+scope_summary: "框架编排器硬门禁：证据头校验、执行轨迹、范围比对、责任人检查、自检版本号"
+must_read:
+  - java-spring/docs/features/hard-gates/spec.md
+  - java-spring/docs/features/hard-gates/design.md
+  - docs/constitution.md
+spec_refs:
+  - java-spring/docs/features/hard-gates
+deliverable: "编排器硬门禁脚本改动、同步后的模板与文档、框架自检通过"
+verification: status/evidence/TASK-1100-script-20261211040622487.md
+conflict_level: GREEN
+dependencies: []
+verification_levels: []
+memory_inputs: []
+retrospective_required: true
+next_action: No further workflow action is required. Run test-cases to start adversarial test-case execution if needed.
+updated_at: 2026-12-11T04:06:45.0578928Z
+implementing_at: 2026-12-11T04:05:12.8015082Z
+feature_root: java-spring/docs/features/hard-gates

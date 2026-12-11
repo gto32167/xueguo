@@ -5,7 +5,7 @@ change_level: {{L0 | L1 | L2 | L3}}
 requirement_id: {{REQ-{{ID}} | N/A（L0/L1轻量任务）}}
 requirement_version: {{v1 | N/A}}
 status: DRAFT
-owner: {{最终责任人，必须为人}}
+owner: {{最终责任人，必须为人；未登记时 start 拒绝}}
 execution:
   executor: {{SYSTEM | AI | HUMAN}}
   uncertainty: {{LOW | MEDIUM | HIGH}}
@@ -18,8 +18,11 @@ execution:
 repositories:
   - name: {{仓库名}}
     branch: task/{{ID}}
-    base_commit: {{提交号}}
+    base_commit: {{任务开始前的提交号，是范围比对的起点；缺失时 verify 拒绝}}
     changed_modules: []
+scope_paths:
+  - {{改动范围，写相对仓库根目录的路径模式，如 order-core/**；缺失时 verify 拒绝}}
+implementing_at: {{进入实现的时间，由 start 命令写入，不要手工填写}}
 scope_summary: {{受影响仓库、模块和文件}}
 must_read:
   - {{中央任务卡或轻量变更记录}}

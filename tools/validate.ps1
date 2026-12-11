@@ -44,8 +44,14 @@ $required = @(
     "tools\install.ps1",
     "tools\upgrade.ps1",
     "tools\xueguo.ps1",
+    "tools\hard-gates-smoke.ps1",
     "docs\workflow-runner.md",
-    "docs\api-probe.md"
+    "docs\api-probe.md",
+    "docs\hard-gates.md",
+    "docs\trace-viewer.md",
+    "java-spring\.cursor\skills\trace-viewer\SKILL.md",
+    "java-spring\.cursor\skills\trace-viewer\scripts\trace-view.ps1",
+    "java-spring\.cursor\skills\trace-viewer\install.ps1"
 )
 $errors = @()
 foreach ($relative in $required) {
@@ -59,8 +65,9 @@ foreach ($file in $textFiles) {
     if ($content.Contains([char]0xfffd)) { $errors += "Found replacement character: $($file.FullName)" }
 }
 $version = (Get-Content -LiteralPath (Join-Path $root 'VERSION') -Raw -Encoding UTF8).Trim()
-if ($version -ne '1.9.0') { $errors += "VERSION must be 1.9.0, actual: $version" }
+# 版本号以 VERSION 文件为唯一来源，不在脚本里写死；只校验格式。
+if ($version -notmatch '^\d+\.\d+\.\d+$') { $errors += "VERSION must use MAJOR.MINOR.PATCH format, actual: $version" }
 $installContent = Get-Content -LiteralPath (Join-Path $root 'tools\install.ps1') -Raw -Encoding UTF8
 if ($installContent -notmatch '(?m)^\s*rollover_threshold_tokens:\s*260000\s*$') { $errors += "Default rollover threshold must be 260000 tokens." }
 if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
-Write-Output "PASS: Xueguo Framework 1.9.0"
+Write-Output "PASS: Xueguo Framework $version"

@@ -1,10 +1,11 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)] [string]$ProbeFile,
     [Parameter(Mandatory = $true)] [string]$BaseUrl,
     [string]$TokenEnvName = "",
     [string]$TokenFile = "",
     [string]$OutFile = "",
-    [int]$TimeoutSeconds = 30
+    [int]$TimeoutSeconds = 30,
+    [string]$TaskId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -239,7 +240,40 @@ if (-not $gotResponse) {
 $tokenLine = "NOT_PROVIDED"
 if ($hasToken) { $tokenLine = "PROVIDED (masked in evidence)" }
 
+# Evidence header: written only when -TaskId is supplied, so the workflow runner can
+# validate this file (task id, kind, verdict, time and commit) before advancing a task.
+$header = @()
+if (-not [string]::IsNullOrWhiteSpace($TaskId)) {
+    $commit = ""
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $commitOutput = @(& git -C (Get-Location).Path rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0) { $commit = ([string]$commitOutput[0]).Trim() }
+    } catch {
+        $commit = ""
+    } finally {
+        $ErrorActionPreference = $previousPreference
+    }
+    $headerVerdict = "FAIL"
+    if ($verdict -eq "API_PROBE_PASS") { $headerVerdict = "PASS" }
+    $header = @(
+        "<!-- xueguo-evidence",
+        "task_id: $TaskId",
+        "kind: api-probe",
+        "verdict: $headerVerdict",
+        "produced_at: $([DateTime]::UtcNow.ToString("o"))",
+        "commit: $commit",
+        "producer: api-probe.ps1",
+        "-->",
+        ""
+    )
+} else {
+    Write-Warning "未提供 -TaskId：证据不含证据头，不能用于编排器 verify。"
+}
+
 $evidence = @()
+$evidence += $header
 $evidence += "# API Probe Evidence"
 $evidence += ""
 $evidence += "- Probe file: $probePath"
