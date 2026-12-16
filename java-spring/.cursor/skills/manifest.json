@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "platform": "java-spring",
   "kernelVersion": "1.9.0",
-  "bundleVersion": "1.11.0",
-  "updatedAt": "2026-12-11",
+  "bundleVersion": "1.12.0",
+  "updatedAt": "2026-12-15",
   "skills": [
     {
       "name": "project-bootstrap",
@@ -31,7 +31,7 @@
     },
     {
       "name": "backend-feature-dev",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "category": "workflow",
       "status": "stable",
       "description": "L2/L3 新功能主工作流：任务登记、规格门禁、影响面与字段链路、对照同模块实现、验收收口一条龙。用户说【新建】、实现后端功能时触发。一次一个特性目录。",
@@ -107,8 +107,24 @@
       ]
     },
     {
+      "name": "bloom-testcase-gen",
+      "version": "1.0.0",
+      "category": "quality",
+      "status": "stable",
+      "description": "红队视角对抗性测试用例生成（布隆过滤器模式），按七维清单对刚实现的代码只生成不执行，产出 test-cases.md。用户说生成布隆用例、对抗用例、红队用例、扫盲区时触发。",
+      "dependsOn": []
+    },
+    {
+      "name": "independent-review",
+      "version": "1.0.0",
+      "category": "quality",
+      "status": "stable",
+      "description": "由实现上下文之外的只读子代理评审改动，按信封模板写报告并用 review 命令登记，供 L2/L3 verify 前通过独立评审门禁。用户说【独立评审】、review、评审这次实现、交叉验证改动时触发。",
+      "dependsOn": []
+    },
+    {
       "name": "feature-verify",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "category": "quality",
       "status": "stable",
       "description": "按变更级别执行后端最小充分验收；gate-pass 与 AC/SM 规格举证双过才算 PASS。用户说 verify、验收时触发。",
@@ -151,6 +167,14 @@
       "dependsOn": [
         "feature-finish"
       ]
+    },
+    {
+      "name": "ops-feedback",
+      "version": "1.0.0",
+      "category": "workflow",
+      "status": "stable",
+      "description": "上线后把告警、监控或用户反馈登记到已 FINISHED 的任务，并创建带 origin 来源字段的跟进任务回到下一轮流程。用户说【上线反馈】、线上问题回接、ops、发布后监控复盘时触发。",
+      "dependsOn": []
     }
   ]
 }

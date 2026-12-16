@@ -1,4 +1,4 @@
-# Xueguo Agent Framework 1.4 架构
+# Xueguo Agent Framework 架构
 
 ## 定位
 
@@ -7,12 +7,15 @@ Xueguo 是跨项目复用的 Agent 研发协作框架。框架仓只维护通用
 ## 分层
 
 ```text
-通用内核
-  -> 平台适配包（java-spring）
-  -> 项目配置（业务仓 .agent-workflow/config.yaml）
-  -> 项目空间（本仓 projects/<project-id>/）
+通用内核（规则、Skills、模板、编排器状态机）
+  -> Harness 适配层（harness/<name>/harness.json：宿主落点与技能目录）
+  -> 平台适配包（java-spring，核心内容源）
+  -> 项目配置（业务仓 .agent-workflow/config.yaml：harness / skill_root / 项目标识）
+  -> 项目空间（xueguo-projects/<project-id>/）
   -> 业务代码仓
 ```
+
+核心内容不感知宿主目录：`install.ps1` / `upgrade.ps1` 按 harness 清单复制，编排器按 `config.yaml` 的 `skill_root` 定位技能脚本（见 [Harness 适配层](harness-adapters.md)）。
 
 ## 核心能力
 
@@ -36,6 +39,9 @@ Xueguo 是跨项目复用的 Agent 研发协作框架。框架仓只维护通用
 | 变更风险路由 | 按风险选择 L0-L3 最小充分流程，避免小修复流程官僚化 | `change-risk-routing.md` + `change-route` Skill |
 | Spec 锚定 | 以 AC/SM 编号连接 Spec、任务、验证和测试，检查 Constitution 与 Spec 漂移 | `feature-analyze` + `feature-check.ps1` |
 | 工作流编排 | 推进任务状态、执行门禁和生成收尾报告 | `.agent-workflow/xueguo.ps1` |
+| 独立评审门禁 | L2/L3 实现上下文与评审上下文锚定、评审记录校验、提交与覆盖范围过期检查 | `review` 命令 + `independent-review` Skill |
+| 运营回环 | 已 FINISHED 任务登记上线信号，按需生成带来源字段的跟进任务 | `ops` 命令 + `ops-feedback` Skill |
+| Harness 适配 | 宿主目录布局与技能目录解耦，默认 cursor，内置 claude-code | `harness/*/harness.json` + `tools/harness.ps1` |
 
 ## 权威边界
 
@@ -44,7 +50,7 @@ Xueguo 是跨项目复用的 Agent 研发协作框架。框架仓只维护通用
 - 业务 Git 仓：Java 源码、测试代码和项目专属配置。
 - codebase-memory-mcp：代码结构和调用关系索引，不承担业务决策记忆。
 
-## 1.4 非目标
+## 非目标（延续 1.4 边界）
 
 - 不自动修改业务代码。
 - 不自动合并分支或自动发布。
@@ -52,3 +58,5 @@ Xueguo 是跨项目复用的 Agent 研发协作框架。框架仓只维护通用
 - 不保存完整聊天记录、完整日志和敏感凭据。
 - 不将某一个项目的业务规则写死到通用内核。
 - 不绕过宿主直接创建会话；框架负责检测约定和交接状态，创建新会话由宿主能力完成。
+- 不承诺技术手段证明子代理隔离；评审独立性由上下文锚定、提交新鲜度与改动覆盖范围共同约束，执行方仍需真实派发独立子代理。
+- 不做自动发布后的监控集成或自动回滚；`ops` 只记录信号与建立任务来源关联。

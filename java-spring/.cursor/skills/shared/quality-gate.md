@@ -30,4 +30,5 @@ powershell -ExecutionPolicy Bypass -File .cursor/skills/scripts/feature-check.ps
 
 - **CLI PASS ≠ 规格举证。** gate-pass 只证明文档映射和结构完整；`AC-xxx`/`SM-xxx` 的行为证据由 `feature-verify` 对照规格逐条举证，两者都过才算验收 PASS。
 - **证据只认工具产出。** 编排器 `verify` 不再接受任意文件：探针证据要带任务号执行，Maven 和验证脚本由编排器自己执行并取证；每条验收标准的证据栏引用的文件必须是工具产出的通过证据。`feature-check` 的结果由编排器自动留存到 `status/evidence/`，可直接引用。
+- **独立评审不是可选项（L2/L3）。** `verify` 会复核 `review` 产出的评审记录与 `verify.md` 登记的上下文：实现上下文锚定 `start -ContextId`，验证上下文锚定 `review` 的 `reviewer_context`，评审后改代码或新提交都会使评审失效。评审必须由独立只读子代理完成。
 - 本门禁不替代代码 Review、测试执行和人工决策。

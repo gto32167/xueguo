@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.12.0 - 2026-12-15
+
+团队化闭环与宿主解耦：独立评审门禁、Harness 适配层、最小运营回环，并统一版本一致性校验。详细说明见 docs/independent-review.md、docs/harness-adapters.md、docs/operations-loop.md。
+
+- **独立评审门禁（子代理隔离）**：L2/L3 的 `start` / `advance` 必须传 `-ContextId`（或 `-Actor` 兼作上下文）并写入任务卡 `implementer_context`，缺失直接拒绝。新增 `review` 命令：要求 `-ReviewerContext` 与 `-ReviewFile`，校验评审报告 `xueguo-review` 信封（任务号、评审上下文、被评审提交、结论、未关闭发现为 0、取证时间、覆盖的改动文件），通过后写 `status/reviews/<任务号>-review.md`（带 `producer: xueguo.ps1 (review)`）并在任务卡锚定 `review_ref` / `reviewer_context` / `review_commit`，不改变任务状态。`verify` 对 L2/L3 复核评审记录（提交号等于当前 HEAD、覆盖 `base_commit` 之后全部改动文件、评审上下文不同于实现上下文），并要求 `verify.md` 的「实现上下文」等于 `implementer_context`、「验证上下文」等于 `reviewer_context`，把自报独立性改为门禁锚定；评审后新提交或出现未覆盖改动即失效，需要重评。新增 `independent-review` Skill（1.0.0）与评审报告模板 `templates/reviews/review-report.md`。
+- **Harness 适配层**：新增 `harness/cursor/harness.json`、`harness/claude-code/harness.json` 与 `tools/harness.ps1`，把宿主规则/技能落点从安装逻辑中抽离。`install.ps1` 新增 `-Harness`（默认 `cursor`，行为与 1.11 一致），安装时在 `config.yaml` 写入 `framework.harness` 与 `framework.skill_root`；`upgrade.ps1` 默认读取项目配置的 harness，按适配清单映射目标路径并更新 `managed-files.txt`。编排器不再硬编码 `.cursor`：`Get-SkillRoot` 按 `framework.skill_root` 解析技能脚本，缺失时探测 `.cursor/skills`、`.claude/skills`，最后回退框架仓平台包。
+- **最小运营回环**：新增 `ops` 命令，只接受 `FINISHED` 任务，必填 `-Summary`，可选 `-Severity P1|P2|P3`（默认 P2）、`-Source`、`-FollowupTaskId`、`-Owner`、`-Title`、`-ScopePaths`、`-ChangeLevel`。信号追加到 `status/ops/<任务号>-ops.md`（`OPS-<id>-NN` 递增）并写任务卡 `last_ops_signal`，不回滚任务状态；提供 `-FollowupTaskId` 时创建带 `origin_task` / `origin_ops_signal` 的 DRAFT 跟进任务（缺省继承来源级别、配置的默认责任人、来源范围）。带 origin 字段的任务 `finish` 报告输出 Origin 段。新增 `ops-feedback` Skill（1.0.0）与模板 `templates/operations/ops-signal.yaml`。
+- **版本一致性修复**：`validate.ps1` 新增多源一致性校验——`VERSION` 与 `manifest.json` 的 `bundleVersion` 一致、README 版本表与 `PASS: Xueguo Framework <version>` 示例一致、架构文档标题不含写死版本、每个 Skill frontmatter 的 `version` 与 manifest 一致且不重不漏、`docs/*.md` 中的 `版本：x.y.z` 标注等于 `VERSION`、harness 清单字段完整。同步修正 README 版本表停留在 1.10.0、README 示例输出 1.9.0、`docs/framework-architecture.md` 标题停留在 1.4 架构、README 与 CHANGELOG 1.10 条目的 `test-cases`/`verify`/`advance` 文本损坏。
+- **Skill 与文档同步**：`feature-verify` 1.3.0（独立评审步骤与上下文锚定）、`backend-feature-dev` 1.2.0（`advance -ContextId`、评审步骤、`ops-feedback` 衔接）；`skills/README.md`、`shared/toolbox.md`、`shared/quality-gate.md`；`manifest.json` bundleVersion 1.12.0；新增 `docs/independent-review.md`、`docs/harness-adapters.md`、`docs/operations-loop.md`，更新 `docs/workflow-runner.md`、`docs/hard-gates.md`、`docs/framework-architecture.md`、`docs/versioning-and-upgrades.md`、`docs/trace-viewer.md`；冒烟测试补充评审、运营、harness、版本一致性用例。
+
+升级后需要留意的行为变化：
+
+- L2/L3 任务 `start` / `advance` 必须带 `-ContextId`（或 `-Actor`），旧命令不带会报错。
+- L2/L3 `verify` 前必须先由独立上下文（建议只读子代理）完成 `review` 登记，并回填 `verify.md` 的上下文使其与登记值一致；在途任务需要补评审。
+- `ops` 只接受 `FINISHED` 任务；跟进任务号不得与来源相同或已存在。
+
 ## 1.11.0 - 2026-12-11
 
 工作流编排器增加硬门禁：门禁由脚本判定并留下记录，不再依赖 Agent 自觉。详细说明见 docs/hard-gates.md。
@@ -25,7 +41,7 @@
 ## 1.10.0 - 2026-12-08
 
 - 新增「布隆用例生成」能力纳入框架生命周期（方法论 docs/bloom-testcase-generation.md、模板 templates/tasks/bloom-testcases.md、技能 java-spring/.cursor/skills/bloom-testcase-gen/SKILL.md）：红队视角对抗性用例生成，七维清单（边界爆破/状态机迁移/存量兼容/互斥矩阵/接口对抗/并发脏数据/口径疑点），每条标注疑似盲区，只生成不执行、疑似真缺陷立即上报。
-- xueguo.ps1 状态机扩展：新增 TEST_EXECUTING 状态与 	est-cases 命令——VERIFIED/FINISHED 任务可发起对抗性用例执行（交互确认或 -Auto 会话发起），执行完 erify 回 VERIFIED；dvance 在 VERIFIED 收口时输出 test-cases 提示。
+- xueguo.ps1 状态机扩展：新增 TEST_EXECUTING 状态与 test-cases 命令——VERIFIED/FINISHED 任务可发起对抗性用例执行（交互确认或 -Auto 会话发起），执行完 verify 回 VERIFIED；advance 在 VERIFIED 收口时输出 test-cases 提示。
 - xueguo.ps1 生命周期接入布隆建议：check（ANALYZED/READY_TO_IMPLEMENT）与 VERIFIED 收口输出 Bloom step 提示（推荐式不阻塞，向后兼容：存量任务流程不变）。
 - 向后兼容：新状态仅经 test-cases 命令进入，既有状态流与存量任务零影响；upgrade.ps1 分发机制不变。
 ## 1.9.0 - 2026-11-27

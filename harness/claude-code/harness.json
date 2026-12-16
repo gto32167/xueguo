@@ -1,0 +1,8 @@
+{
+  "name": "claude-code",
+  "description": "Claude Code 项目技能目录（.claude/skills）。规则目录 .claude/rules 为工作区约定参考落点，由技能引用。",
+  "rules_path": ".claude/rules",
+  "skills_path": ".claude/skills",
+  "skill_root": ".claude/skills",
+  "runner_entry": ".agent-workflow/xueguo.ps1"
+}

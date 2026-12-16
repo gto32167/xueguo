@@ -1,6 +1,6 @@
 # hard-gates：AI 开发硬门禁说明
 
-> 版本：1.11.0 ｜ 日期：2026-12-11 ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/`
+> 版本：1.12.0 ｜ 初版：1.11.0（2026-12-11） ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/` ｜ 1.12 增补见第七节
 
 ## 一、解决什么问题
 
@@ -84,6 +84,13 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\trace-viewer\scripts\tra
 ## 六、当前限制（诚实声明）
 
 - 轨迹只记录**对编排器的调用**；AI 读代码、临时跑命令、临时跑 Maven 不进轨迹，Token 消耗与推理过程不记录。
-- "实现上下文与验证上下文不同"是自报信息，编排器只能检查非空且不相同，不能证明验证真的独立——人工抽查不可省，轨迹的作用是告诉人该抽查哪一步。
+- 1.12 起验收独立性升级为独立评审门禁：`verify.md` 的实现/验证上下文分别锚定 `start -ContextId` 与 `review` 登记的 `reviewer_context`，`verify` 复核评审记录、提交新鲜度和改动覆盖；但技术上仍不能证明评审报告来自独立子代理（见 [独立评审门禁](independent-review.md) 局限），人工抽查不可省。轨迹的作用是告诉人该抽查哪一步。
 - 轨迹从升级到业务仓之后才开始记录；宿主层（WorkBuddy/Cursor）写入拦截未实现，绕过编排器直接改代码暂无技术拦截，属于下一期特性。
 - 新门禁只在临时目录冒烟测试中验证过，尚未在真实业务仓的完整任务上跑过一轮。
+
+## 七、1.12 增补
+
+- **独立评审门禁**：L2/L3 `start` / `advance` 必须传 `-ContextId`（登记 `implementer_context`）；新增 `review` 命令校验只读子代理评审报告（信封、任务号、结论、`findings_open=0`、提交号等于 HEAD、覆盖全部改动文件、评审上下文不同于实现上下文），写 `status/reviews/<任务号>-review.md` 并在任务卡锚定 `review_ref` / `reviewer_context` / `review_commit`。`verify` 的验收记录检查改为上下文锚定并复核评审记录，评审后新提交或未覆盖改动会失效。详见 [独立评审门禁](independent-review.md)。
+- **运营回环**：新增 `ops` 命令（仅 `FINISHED` 任务），把上线信号追加到 `status/ops/<任务号>-ops.md`，可按 `-FollowupTaskId` 创建带 `origin_task` / `origin_ops_signal` 的 DRAFT 跟进任务，跟进任务 `finish` 报告输出 Origin 段。详见 [运营回环](operations-loop.md)。
+- **Harness 适配层**：`harness/<name>/harness.json` 描述业务仓落点，`install.ps1` / `upgrade.ps1` 支持 `-Harness`（内置 `cursor`、`claude-code`），编排器按 `framework.skill_root` 解析技能脚本，不再硬编码 `.cursor`。详见 [Harness 适配层](harness-adapters.md)。
+- **版本一致性**：`validate.ps1` 校验 `VERSION`、`manifest.json` 的 `bundleVersion`、README 版本表、架构文档标题、Skill frontmatter 与 manifest 版本及文档内 `版本：x.y.z` 标注一致。

@@ -1,6 +1,6 @@
 ﻿param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance", "test-cases", "scope-check", "trace")]
+    [ValidateSet("new", "route", "next", "spec-ready", "check", "start", "verify", "finish", "status", "advance", "test-cases", "scope-check", "trace", "review", "ops")]
     [string]$Command,
     [string]$TaskFile,
     [string]$TaskId,
@@ -18,7 +18,15 @@
     [string[]]$MavenArgs = @(),
     [string[]]$Evidence = @(),
     [switch]$Auto,
-    [string]$Actor = ""
+    [string]$Actor = "",
+    [string]$ContextId = "",
+    [string]$ReviewerContext = "",
+    [string]$ReviewFile = "",
+    [string]$Summary = "",
+    [ValidateSet("P1", "P2", "P3")]
+    [string]$Severity = "P2",
+    [string]$Source = "operations",
+    [string]$FollowupTaskId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -118,6 +126,13 @@ function Read-Task {
         ImplementingAt = Get-YamlScalar $content "implementing_at"
         BaseCommit = $baseCommit
         ScopePaths = @(Get-TaskScopePaths $content)
+        ImplementerContext = Get-YamlScalar $content "implementer_context"
+        ReviewRef = Get-YamlScalar $content "review_ref"
+        ReviewerContext = Get-YamlScalar $content "reviewer_context"
+        ReviewCommit = Get-YamlScalar $content "review_commit"
+        OriginTask = Get-YamlScalar $content "origin_task"
+        OriginOpsSignal = Get-YamlScalar $content "origin_ops_signal"
+        LastOpsSignal = Get-YamlScalar $content "last_ops_signal"
     }
 }
 
@@ -128,11 +143,11 @@ function Get-NextAction([string]$Status) {
         "SPEC_READY" { return "Run check with FeatureRoot before implementation." }
         "ANALYZED" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
         "READY_TO_IMPLEMENT" { return "Recommended: generate bloom adversarial test cases (bloom-testcase-gen) into <FeatureRoot>\test-cases.md, then run start before changing business code." }
-        "IMPLEMENTING" { return "Run verify with tool-produced evidence or explicit Maven arguments." }
+        "IMPLEMENTING" { return "Run independent review (review command) for L2/L3, then run verify with tool-produced evidence or explicit Maven arguments." }
         "VERIFYING" { return "Complete verification evidence, then finish." }
         "VERIFIED" { return "Run finish to generate the delivery summary; or run test-cases to start adversarial test-case execution (interactive confirm)." }
         "TEST_EXECUTING" { return "Execute adversarial test cases per test-cases.md; report only failures; run verify when done to return to VERIFIED." }
-        "FINISHED" { return "No further workflow action is required. Run test-cases to start adversarial test-case execution if needed." }
+        "FINISHED" { return "No further workflow action is required. Run ops to record post-release signals or create a follow-up task; run test-cases to start adversarial test-case execution if needed." }
         "NEEDS_HUMAN" { return "Record the human decision, then run route again." }
         "BLOCKED" { return "Resolve the blocking reason, update the task card, then run route again." }
         default { return "Inspect the task state and choose an explicit next action." }
@@ -381,7 +396,162 @@ function Test-AcceptanceRecord($Task, [string]$FeaturePath) {
     if (-not $implementerMissing -and -not $verifierMissing -and $implementer -eq $verifier) {
         $reasons += "验收记录的实现上下文与验证上下文相同，验收必须由实现之外的上下文完成"
     }
+    # 上下文锚定：实现上下文以 start 登记为准，验证上下文以 review 登记的评审上下文为准，不再只信 verify.md 的自报值。
+    if (Test-Placeholder $task.ImplementerContext) {
+        $reasons += "任务卡未登记实现上下文（start 需要 -ContextId），无法锚定验收独立性"
+    } elseif (-not $implementerMissing -and $implementer -ne $task.ImplementerContext) {
+        $reasons += "验收记录中的实现上下文（$implementer）与 start 登记的实现上下文（$($task.ImplementerContext)）不一致"
+    }
+    if (-not (Test-Placeholder $task.ReviewerContext) -and -not $verifierMissing -and $verifier -ne $task.ReviewerContext) {
+        $reasons += "验收记录中的验证上下文（$verifier）与独立评审登记的评审上下文（$($task.ReviewerContext)）不一致"
+    }
     return $reasons
+}
+
+# ---------------- 独立评审门禁 ----------------
+
+function Read-CommentEnvelope([string]$Path, [string]$Marker) {
+    $lines = @(Get-Content -LiteralPath $Path -Encoding UTF8 -TotalCount 40 -ErrorAction SilentlyContinue)
+    if ($lines.Count -eq 0) { return $null }
+    if ($lines[0] -notmatch ("^\s*<!--\s*" + [regex]::Escape($Marker) + "\s*$")) { return $null }
+    $fields = @{}
+    for ($index = 1; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -match '^\s*-->') { break }
+        $field = [regex]::Match($lines[$index], '^\s*([a-z_]+):\s*(.*?)\s*$')
+        if ($field.Success) { $fields[$field.Groups[1].Value] = $field.Groups[2].Value.Trim() }
+    }
+    return $fields
+}
+
+$script:ReviewRequiredFields = @("task_id", "reviewer_context", "reviewed_commit", "verdict", "findings_open", "produced_at", "reviewed_files")
+
+function ConvertTo-ReviewedFileList([string]$Value) {
+    if ([string]::IsNullOrWhiteSpace($Value)) { return @() }
+    return @($Value.Split(',') | ForEach-Object { $_.Trim().Replace("\", "/") -replace '^\./', '' } | Where-Object { $_ -ne "" })
+}
+
+# 校验评审信封内容：任务号、结论、未关闭发现、上下文独立、时间、提交新鲜度、改动文件覆盖。
+function Test-ReviewCore($Task, $Fields) {
+    if ($null -eq $Fields) { return @("评审文件缺少 xueguo-review 头") }
+    $reasons = @()
+    foreach ($key in $script:ReviewRequiredFields) {
+        if (-not $Fields.ContainsKey($key)) { $reasons += "评审头缺少字段 $key" }
+    }
+    if ($reasons.Count -gt 0) { return $reasons }
+    if ($Fields["task_id"] -ne $Task.TaskId) { $reasons += "评审的任务号不符（评审为 $($Fields['task_id'])，当前任务为 $($Task.TaskId)）" }
+    if ($Fields["verdict"] -ne "PASS") { $reasons += "评审结论不是通过（$($Fields['verdict'])）" }
+    if ($Fields["findings_open"] -ne "0") { $reasons += "评审仍有未关闭发现（findings_open=$($Fields['findings_open'])），修正后需重新评审" }
+    if (Test-Placeholder $Task.ImplementerContext) {
+        $reasons += "任务卡未登记实现上下文（start 需要 -ContextId），无法证明评审独立"
+    } elseif ($Fields["reviewer_context"] -eq $Task.ImplementerContext) {
+        $reasons += "评审上下文与实现上下文相同（$($Fields['reviewer_context'])），评审必须由独立上下文的只读子代理完成"
+    }
+    if (Test-Placeholder $Fields["reviewer_context"]) { $reasons += "评审头缺少有效的 reviewer_context" }
+
+    $produced = Get-TimeValue $Fields["produced_at"]
+    $implemented = Get-TimeValue $Task.ImplementingAt
+    if ($null -eq $produced) { $reasons += "评审时间格式无法解析：$($Fields['produced_at'])" }
+    elseif ($null -ne $implemented -and $produced -le $implemented) { $reasons += "评审时间早于或等于进入实现的时间，需要重新评审" }
+
+    $head = Get-CurrentCommit (Get-ProjectRoot)
+    if ([string]::IsNullOrWhiteSpace($head)) {
+        $reasons += "无法读取当前提交号，Git 仓库不可用"
+    } elseif ($Fields["reviewed_commit"] -ne $head) {
+        $reviewed = $Fields["reviewed_commit"]
+        if ($reviewed.Length -gt 7) { $reviewed = $reviewed.Substring(0, 7) }
+        $reasons += "评审之后又产生了新的提交（评审提交 $reviewed，当前提交 $($head.Substring(0, 7))），需要重新评审"
+    }
+
+    $changed = Get-ChangedFiles $Task
+    if ($changed.Error -ne "") {
+        $reasons += $changed.Error
+    } else {
+        $reviewedFiles = @(ConvertTo-ReviewedFileList $Fields["reviewed_files"])
+        foreach ($file in $changed.Files) {
+            if ($reviewedFiles -notcontains $file) { $reasons += "评审报告未覆盖改动文件：$file" }
+        }
+    }
+    return $reasons
+}
+
+function Invoke-Review {
+    $task = Read-Task
+    if ($task.Status -notin @("IMPLEMENTING", "VERIFYING")) { throw "review requires IMPLEMENTING or VERIFYING; actual status: $($task.Status)" }
+    if (Test-Placeholder $ReviewerContext) { throw "review requires -ReviewerContext <独立评审子代理或会话标识>。" }
+    if ([string]::IsNullOrWhiteSpace($ReviewFile)) { throw "review requires -ReviewFile <评审报告路径>。" }
+    $root = Get-ProjectRoot
+    $reportPath = if ([System.IO.Path]::IsPathRooted($ReviewFile)) { [System.IO.Path]::GetFullPath($ReviewFile) } else { [System.IO.Path]::GetFullPath((Join-Path $root $ReviewFile)) }
+    if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) { throw "评审报告不存在：$reportPath" }
+    if ((Get-Item -LiteralPath $reportPath).Length -eq 0) { throw "评审报告为空：$reportPath" }
+    $fields = Read-CommentEnvelope $reportPath "xueguo-review"
+    if ($null -eq $fields) { throw "评审报告缺少 xueguo-review 头：$reportPath" }
+
+    $reasons = @()
+    foreach ($key in $script:ReviewRequiredFields) {
+        if (-not $fields.ContainsKey($key)) { $reasons += "评审头缺少字段 $key" }
+    }
+    if ($reasons.Count -eq 0) {
+        if ($fields["reviewer_context"] -ne $ReviewerContext) {
+            $reasons += "评审报告的 reviewer_context（$($fields['reviewer_context'])）与 -ReviewerContext（$ReviewerContext）不一致"
+        }
+        $reasons += @(Test-ReviewCore $task $fields)
+    }
+    if ($reasons.Count -gt 0) {
+        $list = ($reasons | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+        throw "评审记录校验未通过，任务状态不变：$([Environment]::NewLine)$list"
+    }
+
+    $changed = Get-ChangedFiles $task
+    $recordDir = Join-Path $root "status\reviews"
+    if (-not (Test-Path -LiteralPath $recordDir)) { New-Item -ItemType Directory -Force -Path $recordDir | Out-Null }
+    $recordRel = "status/reviews/$($task.TaskId)-review.md"
+    $recordPath = Join-Path $root ($recordRel.Replace("/", "\"))
+    $now = [DateTime]::UtcNow.ToString("o")
+    $record = @(
+        "<!-- xueguo-review",
+        "task_id: $($task.TaskId)",
+        "reviewer_context: $($fields['reviewer_context'])",
+        "reviewed_commit: $($fields['reviewed_commit'])",
+        "verdict: PASS",
+        "findings_open: 0",
+        "produced_at: $now",
+        "producer: xueguo.ps1 (review)",
+        "reviewed_files: $((@($changed.Files)) -join ', ')",
+        "-->",
+        "",
+        "# 独立评审记录：$($task.TaskId)",
+        "",
+        "- 评审来源报告：$ReviewFile",
+        "- 实现上下文：$($task.ImplementerContext)",
+        "- 评审上下文：$($fields['reviewer_context'])",
+        "- 被评审提交：$($fields['reviewed_commit'])",
+        "- 覆盖改动文件数：$(@($changed.Files).Count)",
+        ""
+    )
+    Write-Task $recordPath (($record -join [Environment]::NewLine) + [Environment]::NewLine)
+    $content = Set-YamlScalar $task.Content "review_ref" $recordRel
+    $content = Set-YamlScalar $content "reviewer_context" (Escape-Yaml $fields["reviewer_context"])
+    $content = Set-YamlScalar $content "review_commit" $fields["reviewed_commit"]
+    Write-Task $task.Path $content
+    $script:traceEvidence = @($recordPath)
+    Write-Output "Review recorded: $recordPath"
+    Write-Output "Reviewer context: $($fields['reviewer_context']); reviewed commit: $($fields['reviewed_commit'])"
+}
+
+function Test-TaskReview($Task) {
+    if (Test-Placeholder $Task.ReviewRef) {
+        return @("任务尚未完成独立评审：请由只读子代理评审后执行 review 命令登记（任务卡缺少 review_ref）")
+    }
+    $root = Get-ProjectRoot
+    $recordPath = if ([System.IO.Path]::IsPathRooted($Task.ReviewRef)) { $Task.ReviewRef } else { Join-Path $root ($Task.ReviewRef.Replace("/", "\")) }
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { return @("独立评审记录不存在：$($Task.ReviewRef)") }
+    if ((Get-Item -LiteralPath $recordPath).Length -eq 0) { return @("独立评审记录为空：$($Task.ReviewRef)") }
+    $fields = Read-CommentEnvelope $recordPath "xueguo-review"
+    if ($null -eq $fields) { return @("独立评审记录缺少 xueguo-review 头：$($Task.ReviewRef)") }
+    if (-not $fields.ContainsKey("producer") -or $fields["producer"] -ne "xueguo.ps1 (review)") {
+        return @("独立评审记录不是由编排器 review 命令产出：$($Task.ReviewRef)")
+    }
+    return @(Test-ReviewCore $Task $fields)
 }
 
 # ---------------- 执行轨迹 ----------------
@@ -471,31 +641,25 @@ function Show-ScopeCheck($Task) {
 
 # ---------------- 任务命令 ----------------
 
-function New-Task {
-    if ([string]::IsNullOrWhiteSpace($TaskId) -or [string]::IsNullOrWhiteSpace($Title) -or [string]::IsNullOrWhiteSpace($ChangeLevel)) { throw "new requires TaskId, Title and ChangeLevel." }
-    $ownerValue = $Owner
-    if ([string]::IsNullOrWhiteSpace($ownerValue)) {
-        $configPath = Join-Path (Get-ProjectRoot) ".agent-workflow\config.yaml"
-        if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-            $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
-            $ownerMatch = [regex]::Match($config, '(?m)^\s*default_owner:\s*(.+?)\s*$')
-            if ($ownerMatch.Success) { $ownerValue = $ownerMatch.Groups[1].Value.Trim().Trim('"').Trim("'") }
-        }
+function Resolve-OwnerValue {
+    if (-not [string]::IsNullOrWhiteSpace($Owner)) { return $Owner }
+    $configPath = Join-Path (Get-ProjectRoot) ".agent-workflow\config.yaml"
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+        $ownerMatch = [regex]::Match($config, '(?m)^\s*default_owner:\s*(.+?)\s*$')
+        if ($ownerMatch.Success) { return $ownerMatch.Groups[1].Value.Trim().Trim('"').Trim("'") }
     }
-    if (Test-Placeholder $ownerValue) {
-        throw "任务必须登记责任人（owner，必须为人）：请传入 -Owner，或在 .agent-workflow/config.yaml 中配置 default_owner。"
-    }
-    $id = $TaskId -replace '^TASK-', ''
-    $taskIdValue = "TASK-$id"
-    $path = if ([string]::IsNullOrWhiteSpace($TaskFile)) { Join-Path (Join-Path (Get-ProjectRoot) "tasks") "$taskIdValue.yaml" } else { Resolve-TaskFile }
-    if (Test-Path -LiteralPath $path) { throw "Refusing to overwrite existing task: $path" }
-    $parent = Split-Path -Parent $path
+    return ""
+}
+
+# 写出一张任务卡（new 与 ops 跟进任务共用）；ExtraFields 用于追加 origin_task 等来源字段。
+function New-TaskCard([string]$IdValue, [string]$TitleValue, [string]$LevelValue, [string]$OwnerValue, [string]$Path, [string[]]$ProvidedScope, [string]$BaseCommitValue, [hashtable]$ExtraFields) {
+    if (Test-Path -LiteralPath $Path) { throw "Refusing to overwrite existing task: $Path" }
+    $parent = Split-Path -Parent $Path
     if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    $retrospective = if ($ChangeLevel -in @("L2", "L3")) { "true" } else { "false" }
-    $baseCommitValue = $BaseCommit
-    if ([string]::IsNullOrWhiteSpace($baseCommitValue)) { $baseCommitValue = Get-CurrentCommit (Get-ProjectRoot) }
+    $retrospective = if ($LevelValue -in @("L2", "L3")) { "true" } else { "false" }
     $scopeLines = @()
-    $providedScope = @($ScopePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $providedScope = @($ProvidedScope | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     if ($providedScope.Count -eq 0) {
         $scopeLines += "scope_paths: []"
     } else {
@@ -504,13 +668,13 @@ function New-Task {
     }
     $body = @"
 schema_version: 2
-task_id: $taskIdValue
-title: "$(Escape-Yaml $Title)"
-change_level: $ChangeLevel
+task_id: $IdValue
+title: "$(Escape-Yaml $TitleValue)"
+change_level: $LevelValue
 requirement_id: N/A
 requirement_version: N/A
 status: DRAFT
-owner: "$(Escape-Yaml $ownerValue)"
+owner: "$(Escape-Yaml $OwnerValue)"
 execution:
   executor: AI
   uncertainty: MEDIUM
@@ -523,7 +687,7 @@ execution:
 repositories:
   - name: ""
     branch: ""
-    base_commit: $baseCommitValue
+    base_commit: $BaseCommitValue
     changed_modules: []
 $($scopeLines -join "`r`n")
 scope_summary: ""
@@ -539,7 +703,25 @@ retrospective_required: $retrospective
 next_action: "Run route to classify and select the minimum workflow."
 updated_at: "$([DateTime]::UtcNow.ToString("o"))"
 "@
-    Write-Task $path $body.TrimStart()
+    if ($null -ne $ExtraFields) {
+        foreach ($key in $ExtraFields.Keys) { $body = Set-YamlScalar $body $key ([string]$ExtraFields[$key]) }
+    }
+    Write-Task $Path $body.TrimStart()
+    return $Path
+}
+
+function New-Task {
+    if ([string]::IsNullOrWhiteSpace($TaskId) -or [string]::IsNullOrWhiteSpace($Title) -or [string]::IsNullOrWhiteSpace($ChangeLevel)) { throw "new requires TaskId, Title and ChangeLevel." }
+    $ownerValue = Resolve-OwnerValue
+    if (Test-Placeholder $ownerValue) {
+        throw "任务必须登记责任人（owner，必须为人）：请传入 -Owner，或在 .agent-workflow/config.yaml 中配置 default_owner。"
+    }
+    $id = $TaskId -replace '^TASK-', ''
+    $taskIdValue = "TASK-$id"
+    $path = if ([string]::IsNullOrWhiteSpace($TaskFile)) { Join-Path (Join-Path (Get-ProjectRoot) "tasks") "$taskIdValue.yaml" } else { Resolve-TaskFile }
+    $baseCommitValue = $BaseCommit
+    if ([string]::IsNullOrWhiteSpace($baseCommitValue)) { $baseCommitValue = Get-CurrentCommit (Get-ProjectRoot) }
+    $null = New-TaskCard $taskIdValue $Title $ChangeLevel $ownerValue $path $ScopePaths $baseCommitValue $null
     Write-Output "Created task: $path"
 }
 
@@ -568,15 +750,27 @@ function Show-Status {
     Write-Output "Next: $(Get-NextAction $task.Status)"
 }
 
+function Resolve-ImplementerContext {
+    $context = $ContextId
+    if ([string]::IsNullOrWhiteSpace($context)) { $context = $Actor }
+    return $context
+}
+
 function Start-Task {
     $task = Read-Task
     if ($task.Status -notin @("READY_TO_IMPLEMENT", "ANALYZED")) { throw "Task must be READY_TO_IMPLEMENT or ANALYZED before start; actual status: $($task.Status)" }
     if ($task.ChangeLevel -eq "L3" -and (Test-HumanGateRequired $task.Content)) { throw "L3 task cannot start while human_gate.required is true." }
     if (Test-Placeholder $task.Owner) { throw "任务卡未登记责任人（owner，必须为人），不能开始实现。" }
+    $context = Resolve-ImplementerContext
+    if ($task.ChangeLevel -in @("L2", "L3") -and (Test-Placeholder $context)) {
+        throw "L2/L3 任务进入实现前必须登记实现上下文：请传入 -ContextId <会话或子代理标识>（也可用 -Actor 作为上下文标识）。后续独立评审的评审上下文必须与之不同。"
+    }
     $content = Set-TaskStatus $task.Content "IMPLEMENTING" (Get-NextAction "IMPLEMENTING")
     $content = Set-YamlScalar $content "implementing_at" ([DateTime]::UtcNow.ToString("o"))
+    if (-not (Test-Placeholder $context)) { $content = Set-YamlScalar $content "implementer_context" (Escape-Yaml $context) }
     Write-Task $task.Path $content
     Write-Output "Task $($task.TaskId) is now IMPLEMENTING."
+    if (-not (Test-Placeholder $context)) { Write-Output "Implementer context: $context" }
 }
 
 function Mark-SpecReady {
@@ -595,15 +789,40 @@ function Mark-SpecReady {
     Write-Output "Feature Spec files are present: $($task.TaskId) is SPEC_READY."
 }
 
+# 按项目配置 framework.skill_root 定位技能目录；缺失时探测 .cursor/skills、.claude/skills，最后回退框架仓平台包。
+function Get-SkillRoot {
+    $root = Get-ProjectRoot
+    $configPath = Join-Path $root ".agent-workflow\config.yaml"
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8
+        $match = [regex]::Match($config, '(?m)^\s*skill_root:\s*["'']?([^\s"''#]+)')
+        if ($match.Success) {
+            $relative = $match.Groups[1].Value.Trim().Trim('"').Trim("'")
+            if ($relative -ne "") {
+                $candidate = Join-Path $root ($relative.Replace("/", "\"))
+                if (Test-Path -LiteralPath $candidate -PathType Container) { return $candidate }
+            }
+        }
+    }
+    foreach ($relative in @(".cursor\skills", ".claude\skills")) {
+        $candidate = Join-Path $root $relative
+        if (Test-Path -LiteralPath $candidate -PathType Container) { return $candidate }
+    }
+    $frameworkSkills = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\java-spring\.cursor\skills"))
+    if (Test-Path -LiteralPath $frameworkSkills -PathType Container) { return $frameworkSkills }
+    return ""
+}
+
 function Invoke-FeatureCheck($Task) {
     $root = Get-ProjectRoot
     if ([string]::IsNullOrWhiteSpace($FeatureRoot)) { throw "FeatureRoot is required for L2/L3 checks." }
     $featurePath = Resolve-FeaturePath $Task
-    $checker = Join-Path $root ".cursor\skills\scripts\feature-check.ps1"
-    if (-not (Test-Path -LiteralPath $checker -PathType Leaf)) {
-        $frameworkChecker = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\java-spring\.cursor\skills\scripts\feature-check.ps1"))
-        if (Test-Path -LiteralPath $frameworkChecker -PathType Leaf) { $checker = $frameworkChecker } else { throw "feature-check.ps1 was not found under $root\.cursor\skills\scripts." }
+    $skillRoot = Get-SkillRoot
+    if ([string]::IsNullOrWhiteSpace($skillRoot)) {
+        throw "Skills directory was not found: check framework.skill_root in .agent-workflow\config.yaml or the installed harness skills directory."
     }
+    $checker = Join-Path $skillRoot "scripts\feature-check.ps1"
+    if (-not (Test-Path -LiteralPath $checker -PathType Leaf)) { throw "feature-check.ps1 was not found under $skillRoot\scripts." }
     $checkArguments = @("-ExecutionPolicy", "Bypass", "-File", $checker, "-FeatureRoot", $featurePath)
     if (-not [string]::IsNullOrWhiteSpace($BaseRef)) { $checkArguments += @("-BaseRef", $BaseRef) }
     $output = @(& powershell @checkArguments)
@@ -759,12 +978,14 @@ function Verify-Task {
         }
     }
 
-    # 3. L2/L3 验收记录检查。
+    # 3. L2/L3 验收记录与独立评审检查：上下文锚定到 start/review 登记值，且必须有编排器产出的评审记录。
     if ($task.ChangeLevel -in @("L2", "L3")) {
-        $acceptance = @(Test-AcceptanceRecord $task (Resolve-FeaturePath $task))
-        if ($acceptance.Count -gt 0) {
-            $list = ($acceptance | ForEach-Object { "- $_" }) -join [Environment]::NewLine
-            throw "验收记录检查未通过，任务状态不变：$([Environment]::NewLine)$list"
+        $gateReasons = @()
+        $gateReasons += @(Test-AcceptanceRecord $task (Resolve-FeaturePath $task))
+        $gateReasons += @(Test-TaskReview $task)
+        if ($gateReasons.Count -gt 0) {
+            $list = ($gateReasons | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+            throw "验收记录与独立评审检查未通过，任务状态不变：$([Environment]::NewLine)$list"
         }
     }
 
@@ -792,6 +1013,11 @@ function Finish-Task {
     $statusDir = Join-Path (Get-ProjectRoot) "status"
     if (-not (Test-Path -LiteralPath $statusDir)) { New-Item -ItemType Directory -Force -Path $statusDir | Out-Null }
     $reportPath = Join-Path $statusDir "$($task.TaskId)-finish.md"
+    $originLines = @()
+    if (-not (Test-Placeholder $task.OriginTask)) { $originLines += "- Origin task: $($task.OriginTask)" }
+    if (-not (Test-Placeholder $task.OriginOpsSignal)) { $originLines += "- Origin ops signal: $($task.OriginOpsSignal)" }
+    $originBlock = ""
+    if ($originLines.Count -gt 0) { $originBlock = ("`n## Origin (operations loop)`n`n" + ($originLines -join "`n") + "`n") }
     $report = @"
 # Finish: $($task.TaskId)
 
@@ -802,7 +1028,7 @@ function Finish-Task {
 ## Delivery gate
 
 The workflow runner observed a VERIFIED task state. Review changed files and remaining risks before release.
-
+$originBlock
 ## Evidence and trace
 
 - Evidence: $(Get-YamlScalar $task.Content "verification")
@@ -812,6 +1038,77 @@ The workflow runner observed a VERIFIED task state. Review changed files and rem
     Write-Task $task.Path (Set-TaskStatus $task.Content "FINISHED" (Get-NextAction "FINISHED"))
     Write-Output "Task finished: $($task.TaskId)"
     Write-Output "Delivery report: $reportPath"
+}
+
+# 运营回环：从 FINISHED 任务登记上线后的反馈/告警信号，可创建带 origin 字段的跟进任务回到正常流程。
+function Invoke-Ops {
+    $task = Read-Task
+    if ($task.Status -ne "FINISHED") { throw "ops 只接受 FINISHED 任务：先完成 finish，再登记上线后的反馈信号（当前状态：$($task.Status)）。" }
+    if (Test-Placeholder $Summary) { throw "ops 需要 -Summary <上线后的反馈或告警摘要>。" }
+    $root = Get-ProjectRoot
+    $opsDir = Join-Path $root "status\ops"
+    if (-not (Test-Path -LiteralPath $opsDir)) { New-Item -ItemType Directory -Force -Path $opsDir | Out-Null }
+    $opsPath = Join-Path $opsDir "$($task.TaskId)-ops.md"
+    $existingText = ""
+    if (Test-Path -LiteralPath $opsPath -PathType Leaf) { $existingText = Get-Content -LiteralPath $opsPath -Raw -Encoding UTF8 }
+    $idPart = $task.TaskId -replace '^TASK-', ''
+    $seq = @([regex]::Matches($existingText, "(?m)^##\s+OPS-$([regex]::Escape($idPart))-\d+")).Count + 1
+    $signalId = "OPS-$idPart-$('{0:D2}' -f $seq)"
+
+    $createdFollowup = ""
+    if (-not [string]::IsNullOrWhiteSpace($FollowupTaskId)) {
+        $followup = "TASK-" + ($FollowupTaskId -replace '^TASK-', '')
+        if ($followup -eq $task.TaskId) { throw "跟进任务号不能与来源任务相同：$followup" }
+        $followupPath = Join-Path (Join-Path $root "tasks") "$followup.yaml"
+        if (Test-Path -LiteralPath $followupPath -PathType Leaf) { throw "Refusing to overwrite existing task: $followupPath" }
+        $ownerValue = Resolve-OwnerValue
+        if (Test-Placeholder $ownerValue) {
+            throw "跟进任务必须登记责任人：请传入 -Owner，或在 .agent-workflow/config.yaml 中配置 default_owner。"
+        }
+        $levelValue = $ChangeLevel
+        if ([string]::IsNullOrWhiteSpace($levelValue)) { $levelValue = $task.ChangeLevel }
+        $followTitle = $Title
+        if ([string]::IsNullOrWhiteSpace($followTitle)) { $followTitle = "跟进 $signalId：$Summary" }
+        $followScope = @($ScopePaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($followScope.Count -eq 0) { $followScope = @($task.ScopePaths) }
+        $followBase = $BaseCommit
+        if ([string]::IsNullOrWhiteSpace($followBase)) { $followBase = Get-CurrentCommit $root }
+        $extras = @{ origin_task = $task.TaskId; origin_ops_signal = $signalId }
+        $null = New-TaskCard $followup $followTitle $levelValue $ownerValue $followupPath $followScope $followBase $extras
+        $createdFollowup = $followup
+    }
+
+    $disposition = if ($createdFollowup -ne "") { "followup_task" } else { "recorded" }
+    $cleanSummary = $Summary.Replace("`r", " ").Replace("`n", " ")
+    $block = @(
+        "## $signalId",
+        "",
+        "- severity: $Severity",
+        "- source: $Source",
+        "- recorded_at: $([DateTime]::UtcNow.ToString('o'))",
+        "- head_commit: $(Get-CurrentCommit $root)",
+        "- origin_task: $($task.TaskId)",
+        "- disposition: $disposition",
+        "- followup_task: $(if ($createdFollowup -ne '') { $createdFollowup } else { 'none' })",
+        "- summary: $cleanSummary",
+        ""
+    )
+    $newline = [Environment]::NewLine
+    if (Test-Path -LiteralPath $opsPath -PathType Leaf) {
+        $encoding = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::AppendAllText($opsPath, ($newline + ($block -join $newline)), $encoding)
+    } else {
+        Write-Task $opsPath ((("# Ops Signals: $($task.TaskId)" + $newline + $newline) + ($block -join $newline)))
+    }
+    $content = Set-YamlScalar $task.Content "last_ops_signal" $signalId
+    Write-Task $task.Path $content
+    $script:traceEvidence = @($opsPath)
+    Write-Output "Ops signal recorded: $signalId -> $opsPath"
+    if ($createdFollowup -ne "") {
+        Write-Output "Follow-up task created: $createdFollowup (DRAFT; run route to start the next cycle)"
+    } else {
+        Write-Output "No follow-up task requested; signal kept on the finished task."
+    }
 }
 
 function Invoke-TestCases {
@@ -850,6 +1147,9 @@ function Invoke-Advance {
             $hasEvidence = @($Evidence | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count -gt 0
             if ($hasMaven -or $hasScript -or $hasEvidence) { Verify-Task; continue }
             Write-Output "Advance stopped at IMPLEMENTING: finish the implementation first."
+            if ($task.ChangeLevel -in @("L2", "L3")) {
+                Write-Output "For L2/L3, run an independent read-only reviewer subagent, then record it with: -Command review -ReviewerContext <id> -ReviewFile <report>."
+            }
             Write-Output "For verification, run advance again with tool-produced evidence in -Evidence <file>, -RepositoryPath <repo> -MavenArgs @(...), or -ScriptPath <verification script>."
             return
         }
@@ -911,6 +1211,8 @@ try {
         "test-cases" { Invoke-TestCases }
         "scope-check" { Show-ScopeCheck (Read-Task) }
         "trace" { Show-Trace }
+        "review" { Invoke-Review }
+        "ops" { Invoke-Ops }
     }
 } catch {
     $caughtError = $_

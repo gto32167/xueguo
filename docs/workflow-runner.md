@@ -52,9 +52,22 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 -Command nex
 powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 `
   -Command advance -TaskFile tasks\TASK-2001.yaml -FeatureRoot docs\features\order-refund
 
-# 通过门禁后开始实现
-powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 -Command start -TaskFile tasks\TASK-1001.yaml
+# 通过门禁后开始实现；L2/L3 必须登记实现上下文（-ContextId 或 -Actor），后续评审上下文必须与之不同
+powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 `
+  -Command start -TaskFile tasks\TASK-1001.yaml -ContextId impl-1001
 ```
+
+### 独立评审（L2/L3，verify 前）
+
+由实现上下文之外的只读子代理按 `templates/reviews/review-report.md` 写报告，再登记：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 `
+  -Command review -TaskFile tasks\TASK-2001.yaml `
+  -ReviewerContext review-2001-a -ReviewFile status\TASK-2001-review-input.md
+```
+
+`review` 校验信封与覆盖范围后写 `status/reviews/<任务号>-review.md` 并在任务卡锚定 `review_ref` / `reviewer_context` / `review_commit`，不改变状态。详见 [独立评审门禁](independent-review.md)。
 
 ### 实现过程中
 
@@ -99,20 +112,29 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 -Command tra
 
 # 当前状态和下一步
 powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 -Command status -TaskFile tasks\TASK-1001.yaml
+
+# 上线后反馈回环：仅 FINISHED 任务可登记信号；可选创建带来源字段的跟进任务
+powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 `
+  -Command ops -TaskFile tasks\TASK-1001.yaml `
+  -Summary "上线后列表页偶发超时" -Severity P2 -Source monitoring
 ```
+
+`ops` 的产物与处置约定见 [运营回环](operations-loop.md)。
 
 任何命令都可以加 `-Actor <标识>`，标明这次调用来自人还是哪个 Agent，标识会写入执行轨迹。
 
 ## 门禁规则
 
 - `new`：必须提供任务号、标题、变更级别和责任人；已存在的任务文件不会被覆盖。
-- `start`：只接受 `READY_TO_IMPLEMENT` 或 `ANALYZED`；责任人为空时拒绝；L3 任务在人工门禁未解除时拒绝。`start` 会记录进入实现的时间。
-- L2/L3 必须先通过 `spec-ready`，确认 `spec.md`、`tasks.md` 和 `verify.md` 存在；`check` 必须通过 `.cursor/skills/scripts/feature-check.ps1`，结果保存为证据。
+- `start`：只接受 `READY_TO_IMPLEMENT` 或 `ANALYZED`；责任人为空时拒绝；L3 任务在人工门禁未解除时拒绝。`start` 会记录进入实现的时间和 `implementer_context`（`-ContextId`，省略时取 `-Actor`）；L2/L3 未登记实现上下文时拒绝。
+- L2/L3 必须先通过 `spec-ready`，确认 `spec.md`、`tasks.md` 和 `verify.md` 存在；`check` 必须通过 `.cursor/skills/scripts/feature-check.ps1`（按配置 `skill_root` 解析），结果保存为证据。
+- `review`：接受 `IMPLEMENTING` 或 `VERIFYING`；要求 `-ReviewerContext` 与 `-ReviewFile`，评审头任务号、结论、`findings_open`、提交号、覆盖改动文件、上下文独立逐项校验，通过后写 `status/reviews/<任务号>-review.md` 并锚定任务卡，不改变状态。
 - `verify` 按顺序执行三项检查，任何一项不通过都不能进入 `VERIFIED`：
   1. 范围比对。任务卡未声明改动范围或未登记基线提交时报错；改动越出声明范围时任务进入 `BLOCKED`；L0/L1 任务改到契约、SQL、ES、MQ 文件时任务进入 `BLOCKED` 并提示升级变更级别。
   2. 证据校验。详见 [硬门禁](hard-gates.md) 的“证据校验”一节。
-  3. 验收记录检查（仅 L2/L3）。详见 [硬门禁](hard-gates.md) 的“验收记录检查”一节。
-- `finish`：只接受 `VERIFIED`；L2/L3 任务还要求规格目录中的 `test-cases.md` 有“执行结果”章节。
+  3. 验收记录与独立评审检查（仅 L2/L3）。验收记录要求每条验收标准标为通过、引用工具产出的通过证据，且 `verify.md` 的实现/验证上下文分别等于任务卡 `implementer_context` 与 `reviewer_context`；同时复核 `review` 产出的评审记录（提交新鲜度、改动覆盖）。详见 [独立评审门禁](independent-review.md)。
+- `finish`：只接受 `VERIFIED`；L2/L3 任务还要求规格目录中的 `test-cases.md` 有“执行结果”章节。带 `origin_task` / `origin_ops_signal` 的跟进任务会在报告中输出 Origin 段。
+- `ops`：只接受 `FINISHED`；必填 `-Summary`；追加 `status/ops/<任务号>-ops.md` 并写任务卡 `last_ops_signal`；提供 `-FollowupTaskId` 时新建带来源字段的 `DRAFT` 任务。详见 [运营回环](operations-loop.md)。
 - `advance`：复用上述全部规则，只是连续推进。每次状态合法才继续，遇到非法状态或门禁失败即停止；在 `IMPLEMENTING` 等待实现完成，缺验证输入时停下列出所需参数。
 - 执行轨迹：每次调用在 `status/trace/<任务号>.jsonl` 追加一行，被拒绝的调用也会记录。轨迹写入失败时，本次调用以失败结束。
 

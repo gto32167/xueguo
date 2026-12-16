@@ -23,10 +23,12 @@
 | 对照规格写码（主工作流第④步深参考） | `domain-feature-dev` |
 | Apifox、网关文档、mock 示例 | `gw-contract-docgen` |
 | BUG 修复、复现、接口探针 | `bug-probe` |
+| 【独立评审】、review、评审这次实现 | `independent-review` |
 | verify、验收、编译测试 | `feature-verify` |
 | finish、交付、收尾 | `feature-finish` |
 | 【看链路】、查轨迹、任务回放、审查某个任务做了什么 | `trace-viewer` |
 | learn、复盘沉淀 | `workflow-learn` |
+| 【上线反馈】、线上问题回接、ops | `ops-feedback` |
 
 ## 公共引用
 
@@ -49,3 +51,5 @@
 - 涉及网关仓 gw 外部契约变化，未同步 Apifox 或未说明原因，不交付。
 - 未进入具体子仓执行 Maven，不声明编译通过。
 - 改可观察行为未回写规格，不声称完成。
+- L2/L3 未经独立只读子代理评审并 `review` 登记，不进入 `verify`。
+- 立项与交付后收到线上反馈，不跳过 `ops` 登记直接口头挂起。

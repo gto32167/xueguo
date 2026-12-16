@@ -1,0 +1,12 @@
+# 上线后反馈信号模板。
+# 真相源由编排器 `xueguo.ps1 -Command ops` 写入业务仓 `status/ops/TASK-<id>-ops.md`；
+# 本模板用于上游（监控、客服、值班群）人工登记或对接前参照字段口径。
+signal_id: OPS-{{ID}}-{{SEQ}}
+origin_task: TASK-{{ID}}
+severity: {{P1 | P2 | P3}}
+source: {{operations | monitoring | alert | customer | 其他来源}}
+summary: {{现象与影响，一句话}}
+recorded_at: {{ISO-8601 时间}}
+disposition: {{recorded | followup_task | spec_update}}
+followup_task: {{TASK-{{ID}} | none}}
+notes: {{是否已回写规格或创建跟进任务}}

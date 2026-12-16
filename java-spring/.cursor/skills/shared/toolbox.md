@@ -12,16 +12,18 @@
 | `next` / `status -TaskFile …` | 只读查看任务状态和下一步 |
 | `spec-ready -TaskFile … -FeatureRoot <slug目录>` | 确认 spec.md/tasks.md/verify.md 齐全 |
 | `check -TaskFile … -FeatureRoot <slug目录> [-BaseRef <提交>]` | 运行 Feature 规格门禁，结果自动留存为 `status/evidence/` 下的证据 |
-| `start -TaskFile …` | 责任人已登记才进入 IMPLEMENTING，同时记录进入实现的时间 |
-| `verify -TaskFile … -Evidence <文件>` | 校验工具产出的证据；证据必须带证据头、结论为通过、任务号和提交号一致、取证时间晚于进入实现的时间 |
+| `start -TaskFile … -ContextId <实现上下文>` | 责任人已登记才进入 IMPLEMENTING，同时记录进入实现的时间和 `implementer_context`；L2/L3 必填 `-ContextId`（或 `-Actor` 兼作上下文） |
+| `review -TaskFile … -ReviewerContext <评审上下文> -ReviewFile <评审报告>` | 校验独立评审报告信封并写 `status/reviews/<任务号>-review.md`，任务卡锚定 `review_ref` / `reviewer_context` / `review_commit`；不改状态。L2/L3 `verify` 前必做，详见 [独立评审](../independent-review/SKILL.md) |
+| `verify -TaskFile … -Evidence <文件>` | 校验工具产出的证据；证据必须带证据头、结论为通过、任务号和提交号一致、取证时间晚于进入实现的时间。L2/L3 还检查验收记录与独立评审记录（上下文锚定、提交新鲜度、改动文件覆盖） |
 | `verify -TaskFile … -RepositoryPath <仓> -MavenArgs @(...)` | 由编排器执行 Maven 并取证，退出码为 0 才通过 |
 | `verify -TaskFile … -ScriptPath <验证脚本>` | 由编排器执行验证脚本并取证，退出码为 0 才通过 |
 | `scope-check -TaskFile …` | 只读比对实际改动与任务卡声明的范围，不改变状态 |
 | `trace -TaskFile …` | 按时间回放该任务的全部调用记录，包含被拒绝的调用 |
 | `trace-view.ps1 [-Task <任务号>] [-ProjectRoot <根目录>] [-OutFile <文件>] [-Json]` | 只读汇总某个任务的链路：异常发现、轨迹时间线、证据有效性和改动范围；不带 `-Task` 时列出所有有轨迹的任务。脚本在 `.cursor/skills/trace-viewer/scripts/` |
-| `finish -TaskFile …` | 生成 `status/TASK-<id>-finish.md`；L2/L3 任务需要布隆用例的执行结果 |
+| `finish -TaskFile …` | 生成 `status/TASK-<id>-finish.md`；L2/L3 任务需要布隆用例的执行结果；带 origin 字段的跟进任务会在报告里回指来源任务与 ops 信号 |
+| `ops -TaskFile … -Summary "<现象与影响>" [-Severity P1/P2/P3] [-Source <来源>] [-FollowupTaskId <新任务号>] [-Owner <责任人>]` | 上线后反馈回环：只接受 FINISHED 任务，追加 `status/ops/TASK-<id>-ops.md`（信号号 `OPS-<id>-NN`）并更新任务卡 `last_ops_signal`；给 `-FollowupTaskId` 时创建带 `origin_task` / `origin_ops_signal` 的 DRAFT 跟进任务。详见 [ops-feedback](../ops-feedback/SKILL.md) |
 
-## 门禁与探针脚本（业务仓 `.cursor/skills/scripts/`）
+## 门禁与探针脚本（业务仓 `.cursor/skills/scripts/`；按 `framework.skill_root` 解析，Claude Code 适配时位于 `.claude/skills/scripts/`）
 
 | 命令 | 用途 |
 |---|---|

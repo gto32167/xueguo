@@ -13,7 +13,9 @@
 ```yaml
 framework:
   name: xueguo
-  version: 1.7.0
+  version: 1.12.0
+  harness: cursor
+  skill_root: .cursor/skills
 project:
   id: example-project
   name: 示例项目
@@ -29,15 +31,19 @@ context_management:
 
 `rollover_threshold_tokens` 使用十进制 token 数。项目可以覆盖默认值；升级工具只提示旧项目缺失该配置，不自动改写项目拥有的 `config.yaml`。
 
+`harness` / `skill_root` 由 `install.ps1 -Harness <name>` 写入，决定规则与技能的落点和编排器解析技能脚本的位置（见 [Harness 适配层](harness-adapters.md)）。旧项目缺少这两项时，升级只告警，编排器按 `.cursor/skills` → `.claude/skills` 顺序探测。
+
 ## 文件所有权
 
 | 文件区域 | 所有者 | 升级行为 |
 |---|---|---|
-| `.cursor/rules/` | 框架 | 可以覆盖同名框架文件 |
-| `.cursor/skills/` | 框架 | 可以覆盖同名框架文件 |
+| `<rules_path>/`（默认 `.cursor/rules/`，适配清单决定） | 框架 | 可以覆盖同名框架文件 |
+| `<skills_path>/`（默认 `.cursor/skills/`，适配清单决定） | 框架 | 可以覆盖同名框架文件 |
 | `.agent-workflow/xueguo.ps1` | 框架 | 可以更新工作流编排器 |
+| `.agent-workflow/managed-files.txt` | 框架 | 升级时重写，记录实际落点路径 |
 | `.agent-workflow/config.yaml` | 项目 | 永不覆盖，冲突时提示 |
 | `docs/features/` | 项目 | 永不删除或覆盖进行中任务 |
+| `status/reviews/`、`status/ops/` | 项目 | 升级工具不触碰，不删除评审与运营记录 |
 | 项目空间 `projects/<id>/` | 项目 | 升级工具不触碰 |
 
 ## 升级原则

@@ -1,0 +1,8 @@
+{
+  "name": "cursor",
+  "description": "Cursor 项目规则与技能目录（.cursor）。原生支持项目级 skills 自动发现。",
+  "rules_path": ".cursor/rules",
+  "skills_path": ".cursor/skills",
+  "skill_root": ".cursor/skills",
+  "runner_entry": ".agent-workflow/xueguo.ps1"
+}

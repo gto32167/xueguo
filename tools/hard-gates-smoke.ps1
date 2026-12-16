@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$Runner = "",
     [string]$FrameworkRoot = "",
     [string]$WorkDirectory = "",
@@ -90,6 +90,11 @@ function Add-ScopePath([string]$Path, [string]$Pattern) {
 
 function New-Evidence([string]$Path, [string]$TaskId, [string]$Kind, [string]$Verdict, [string]$ProducedAt, [string]$Commit) {
     $text = "<!-- xueguo-evidence`ntask_id: $TaskId`nkind: $Kind`nverdict: $Verdict`nproduced_at: $ProducedAt`ncommit: $Commit`nproducer: smoke`n-->`n`n# Smoke Evidence`nbody`n"
+    [System.IO.File]::WriteAllText($Path, $text, $utf8NoBom)
+}
+
+function New-ReviewReport([string]$Path, [string]$TaskId, [string]$ReviewerContext, [string]$Commit, [string]$Verdict, [string]$FindingsOpen, [string]$ReviewedFiles, [string]$ProducedAt) {
+    $text = "<!-- xueguo-review`ntask_id: $TaskId`nreviewer_context: $ReviewerContext`nreviewed_commit: $Commit`nverdict: $Verdict`nfindings_open: $FindingsOpen`nproduced_at: $ProducedAt`nreviewed_files: $ReviewedFiles`n-->`n`n# Smoke Review Report`nbody`n"
     [System.IO.File]::WriteAllText($Path, $text, $utf8NoBom)
 }
 
@@ -343,9 +348,11 @@ try {
     if (Test-Path -LiteralPath $demoTestCase) { Remove-Item -LiteralPath $demoTestCase -Force -Confirm:$false }
 
     [void](Run @("-ProjectRoot", $l2Project, "-Command", "new", "-TaskId", "2001", "-Title", "L2 acceptance", "-ChangeLevel", "L2", "-Owner", "smoke-owner", "-ScopePaths", "docs/**"))
-    $r = Run @("-ProjectRoot", $l2Project, "-Command", "advance", "-TaskFile", "tasks\TASK-2001.yaml", "-FeatureRoot", "docs\features\demo")
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "advance", "-TaskFile", "tasks\TASK-2001.yaml", "-FeatureRoot", "docs\features\demo", "-ContextId", "session-implementer")
     $l2Task = Get-TaskPath $l2Project "2001"
-    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING")) "L2 advance reaches IMPLEMENTING through spec-ready and check"
+    Check "setup" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING")) "L2 advance reaches IMPLEMENTING through spec-ready, check and start with a context id"
+    Check "context-recorded" ((Get-TaskField $l2Task "implementer_context") -eq "session-implementer") "start records implementer_context on the task card"
+    [System.IO.File]::WriteAllText((Join-Path $l2Project "docs\demo-note.txt"), "smoke change`n", $utf8NoBom)
     $checkEvidence = @(Get-EvidenceFiles $l2Project "TASK-2001-feature-check-*.md")[-1]
     $checkOk = $false
     if ($null -ne $checkEvidence) { $checkOk = Test-EvidenceHeader $checkEvidence.FullName "feature-check" "PASS" }
@@ -377,7 +384,43 @@ try {
 
     Set-VerifyContext $verifyPath $verifierLabel "session-verifier"
     $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
-    Check "acceptance-pass" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "complete acceptance record verifies the L2 task"
+    Check "review-required" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ($r.Text -match "review")) "L2 verify is rejected before an independent review is recorded"
+
+    $reviewInput = Join-Path $l2Project "status\TASK-2001-review-input.md"
+    $nowReview = [DateTime]::UtcNow.ToString("o")
+    $l2Head = (Invoke-SmokeGit $l2Project @("rev-parse", "HEAD")).Text.Trim()
+    New-ReviewReport $reviewInput "TASK-2001" "session-implementer" $l2Head "PASS" "0" "docs/constitution.md, docs/demo-note.txt" $nowReview
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "review", "-TaskFile", "tasks\TASK-2001.yaml", "-ReviewerContext", "session-implementer", "-ReviewFile", "status\TASK-2001-review-input.md")
+    Check "review-same-context" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ((Get-TaskField $l2Task "review_ref") -eq "")) "review with the implementer context is rejected"
+
+    New-ReviewReport $reviewInput "TASK-2001" "session-verifier" $l2Head "PASS" "0" "" $nowReview
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "review", "-TaskFile", "tasks\TASK-2001.yaml", "-ReviewerContext", "session-verifier", "-ReviewFile", "status\TASK-2001-review-input.md")
+    Check "review-coverage" (($r.Code -ne 0) -and ($r.Text -match "demo-note\.txt")) "review report that omits changed files is rejected"
+
+    New-ReviewReport $reviewInput "TASK-2001" "session-verifier" $l2Head "PASS" "2" "docs/constitution.md, docs/demo-note.txt" $nowReview
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "review", "-TaskFile", "tasks\TASK-2001.yaml", "-ReviewerContext", "session-verifier", "-ReviewFile", "status\TASK-2001-review-input.md")
+    Check "review-open-findings" (($r.Code -ne 0) -and ($r.Text -match "findings_open")) "review with open findings is rejected"
+
+    New-ReviewReport $reviewInput "TASK-2001" "session-verifier" $l2Head "PASS" "0" "docs/constitution.md, docs/demo-note.txt" $nowReview
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "review", "-TaskFile", "tasks\TASK-2001.yaml", "-ReviewerContext", "session-verifier", "-ReviewFile", "status\TASK-2001-review-input.md")
+    $reviewRecord = Join-Path $l2Project "status\reviews\TASK-2001-review.md"
+    Check "review-pass" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ((Get-TaskField $l2Task "reviewer_context") -eq "session-verifier") -and (Test-Path -LiteralPath $reviewRecord) -and ((Get-Content -LiteralPath $reviewRecord -Raw -Encoding UTF8) -match "producer: xueguo\.ps1 \(review\)")) "review validates the report, writes status/reviews and anchors the reviewer context"
+
+    Set-VerifyContext $verifyPath $verifierLabel "someone-else"
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    $anchorReason = ""
+    $anchorRecord = @(Get-Trace $l2Project "2001")[-1]
+    if ($null -ne $anchorRecord) { $anchorReason = [string]$anchorRecord.reason }
+    Check "review-anchor" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ($anchorReason -match "session-verifier")) "verify rejects a verify.md verifier context that differs from the recorded reviewer context"
+    Set-VerifyContext $verifyPath $verifierLabel "session-verifier"
+
+    [System.IO.File]::WriteAllText((Join-Path $l2Project "docs\after-review.txt"), "late change`n", $utf8NoBom)
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "review-stale-coverage" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "IMPLEMENTING") -and ($r.Text -match "after-review\.txt")) "a file added after review invalidates the review coverage"
+    Remove-Item -LiteralPath (Join-Path $l2Project "docs\after-review.txt") -Force -Confirm:$false
+
+    $r = Run @("-ProjectRoot", $l2Project, "-Command", "verify", "-TaskFile", "tasks\TASK-2001.yaml", "-Evidence", "status\TASK-2001-probe.md")
+    Check "acceptance-pass" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "complete acceptance record and valid review verify the L2 task"
 
     $r = Run @("-ProjectRoot", $l2Project, "-Command", "finish", "-TaskFile", "tasks\TASK-2001.yaml")
     Check "AC-015a" (($r.Code -ne 0) -and ((Get-TaskField $l2Task "status") -eq "VERIFIED")) "finish is rejected without the bloom test-case file"
@@ -390,6 +433,60 @@ try {
     $r = Run @("-ProjectRoot", $l2Project, "-Command", "finish", "-TaskFile", "tasks\TASK-2001.yaml")
     Check "AC-015c" (($r.Code -eq 0) -and ((Get-TaskField $l2Task "status") -eq "FINISHED")) "finish succeeds once the bloom execution result is recorded"
 
+    # ---------- Project 5: operations loop ----------
+    $opsProject = New-Project "p5"
+    New-Item -ItemType Directory -Force -Path (Join-Path $opsProject "tools") | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $opsProject "tools\ok.ps1"), "Write-Output 'ops smoke ok'`nexit 0`n", $utf8NoBom)
+    [void](Run @("-ProjectRoot", $opsProject, "-Command", "new", "-TaskId", "5001", "-Title", "ops base", "-ChangeLevel", "L0", "-Owner", "smoke-owner", "-ScopePaths", "**"))
+    [void](Run @("-ProjectRoot", $opsProject, "-Command", "advance", "-TaskFile", "tasks\TASK-5001.yaml"))
+    $opsTask = Get-TaskPath $opsProject "5001"
+    $r = Run @("-ProjectRoot", $opsProject, "-Command", "ops", "-TaskFile", "tasks\TASK-5001.yaml", "-Summary", "not finished yet")
+    Check "ops-requires-finished" (($r.Code -ne 0) -and ((Get-TaskField $opsTask "status") -eq "IMPLEMENTING")) "ops on a non-FINISHED task is rejected"
+    [void](Run @("-ProjectRoot", $opsProject, "-Command", "verify", "-TaskFile", "tasks\TASK-5001.yaml", "-ScriptPath", "tools\ok.ps1"))
+    [void](Run @("-ProjectRoot", $opsProject, "-Command", "finish", "-TaskFile", "tasks\TASK-5001.yaml"))
+    Check "setup" ((Get-TaskField $opsTask "status") -eq "FINISHED") "L0 task reaches FINISHED for ops checks"
+    $r = Run @("-ProjectRoot", $opsProject, "-Command", "ops", "-TaskFile", "tasks\TASK-5001.yaml")
+    Check "ops-requires-summary" (($r.Code -ne 0) -and (-not (Test-Path -LiteralPath (Join-Path $opsProject "status\ops\TASK-5001-ops.md")))) "ops without summary is rejected and writes no signal file"
+    $r = Run @("-ProjectRoot", $opsProject, "-Command", "ops", "-TaskFile", "tasks\TASK-5001.yaml", "-Summary", "online alert", "-Severity", "P1", "-Source", "monitoring", "-FollowupTaskId", "5002", "-Owner", "smoke-owner")
+    $opsFile = Join-Path $opsProject "status\ops\TASK-5001-ops.md"
+    $followTask = Get-TaskPath $opsProject "5002"
+    $opsText = ""
+    if (Test-Path -LiteralPath $opsFile) { $opsText = Get-Content -LiteralPath $opsFile -Raw -Encoding UTF8 }
+    Check "ops-followup" (($r.Code -eq 0) -and ($opsText -match "## OPS-5001-01") -and ($opsText -match "followup_task: TASK-5002") -and ((Get-TaskField $followTask "status") -eq "DRAFT") -and ((Get-TaskField $followTask "origin_task") -eq "TASK-5001") -and ((Get-TaskField $followTask "origin_ops_signal") -eq "OPS-5001-01") -and ((Get-TaskField $opsTask "last_ops_signal") -eq "OPS-5001-01") -and ((Get-TaskField $opsTask "status") -eq "FINISHED")) "ops appends a signal, creates a DRAFT follow-up with origin fields, and keeps the source FINISHED"
+    [void](Run @("-ProjectRoot", $opsProject, "-Command", "advance", "-TaskFile", "tasks\TASK-5002.yaml"))
+    $r = Run @("-ProjectRoot", $opsProject, "-Command", "advance", "-TaskFile", "tasks\TASK-5002.yaml", "-ScriptPath", "tools\ok.ps1")
+    $opsReport = Join-Path $opsProject "status\TASK-5002-finish.md"
+    $opsReportText = ""
+    if (Test-Path -LiteralPath $opsReport) { $opsReportText = Get-Content -LiteralPath $opsReport -Raw -Encoding UTF8 }
+    Check "ops-loop-closes" (($r.Code -eq 0) -and ((Get-TaskField $followTask "status") -eq "FINISHED") -and ($opsReportText -match "Origin task: TASK-5001") -and ($opsReportText -match "Origin ops signal: OPS-5001-01")) "follow-up finish report links back to the origin task and ops signal"
+    $r = Run @("-ProjectRoot", $opsProject, "-Command", "ops", "-TaskFile", "tasks\TASK-5001.yaml", "-Summary", "second signal")
+    $opsText = ""
+    if (Test-Path -LiteralPath $opsFile) { $opsText = Get-Content -LiteralPath $opsFile -Raw -Encoding UTF8 }
+    Check "ops-seq" (($r.Code -eq 0) -and ($opsText -match "## OPS-5001-02") -and ($opsText -match "disposition: recorded")) "a second ops signal increments the signal id and stays recorded"
+
+    # ---------- Harness adapter install/upgrade ----------
+    $harnessProject = Join-Path $WorkDirectory "h1"
+    New-Item -ItemType Directory -Force -Path $harnessProject | Out-Null
+    $harnessSpace = Join-Path $WorkDirectory "h1-space"
+    $installScript = Join-Path $FrameworkRoot "tools\install.ps1"
+    $upgradeScript = Join-Path $FrameworkRoot "tools\upgrade.ps1"
+    $ErrorActionPreference = "Continue"
+    $installOut = @(& powershell -ExecutionPolicy Bypass -File $installScript -Target $harnessProject -ProjectId demo -Harness claude-code -ProjectSpace $harnessSpace 2>&1 | ForEach-Object { "$_" })
+    $installCode = $LASTEXITCODE
+    $ErrorActionPreference = "Continue"
+    $harnessConfig = ""
+    $configFilePath = Join-Path $harnessProject ".agent-workflow\config.yaml"
+    if (Test-Path -LiteralPath $configFilePath) { $harnessConfig = Get-Content -LiteralPath $configFilePath -Raw -Encoding UTF8 }
+    $managedPath = Join-Path $harnessProject ".agent-workflow\managed-files.txt"
+    $managedText = ""
+    if (Test-Path -LiteralPath $managedPath) { $managedText = Get-Content -LiteralPath $managedPath -Raw -Encoding UTF8 }
+    Check "AC-020" (($installCode -eq 0) -and (Test-Path -LiteralPath (Join-Path $harnessProject ".claude\skills\feature-verify\SKILL.md")) -and (Test-Path -LiteralPath (Join-Path $harnessProject ".claude\rules\change-risk-routing.mdc")) -and (-not (Test-Path -LiteralPath (Join-Path $harnessProject ".cursor"))) -and ($harnessConfig -match "harness: claude-code") -and ($harnessConfig -match "skill_root: \.claude/skills") -and ($managedText -match "\.claude/skills")) "install -Harness claude-code writes to .claude, records harness and skill_root and lists managed paths"
+    $ErrorActionPreference = "Continue"
+    $upgradeOut = @(& powershell -ExecutionPolicy Bypass -File $upgradeScript -Target $harnessProject -Check 2>&1 | ForEach-Object { "$_" })
+    $upgradeCode = $LASTEXITCODE
+    $ErrorActionPreference = "Continue"
+    Check "harness-upgrade-check" (($upgradeCode -eq 0) -and (($upgradeOut -join "`n") -match "Harness: claude-code") -and (($upgradeOut -join "`n") -match "New files: 0") -and (($upgradeOut -join "`n") -match "Changed files: 0")) "upgrade -Check reads harness from project config and maps to .claude paths"
+
     # ---------- Framework self-check reads VERSION ----------
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
@@ -401,15 +498,30 @@ try {
 
     $frameworkCopy = Join-Path $WorkDirectory "framework"
     New-Item -ItemType Directory -Force -Path $frameworkCopy | Out-Null
-    foreach ($item in @("tools", "docs", "templates", "java-spring", "LICENSE", "README.md", "VERSION")) {
+    foreach ($item in @("tools", "docs", "templates", "harness", "java-spring", "LICENSE", "README.md", "VERSION")) {
         Copy-Item -LiteralPath (Join-Path $FrameworkRoot $item) -Destination $frameworkCopy -Recurse
     }
+    $realVersion = ([System.IO.File]::ReadAllText((Join-Path $FrameworkRoot "VERSION"))).Trim()
     [System.IO.File]::WriteAllText((Join-Path $frameworkCopy "VERSION"), "9.9.9", $utf8NoBom)
     $ErrorActionPreference = "Continue"
     $copyOutput = @(& powershell -ExecutionPolicy Bypass -File (Join-Path $frameworkCopy "tools\validate.ps1") 2>&1 | ForEach-Object { "$_" })
     $copyCode = $LASTEXITCODE
     $ErrorActionPreference = $previous
-    Check "AC-018" (($copyCode -eq 0) -and (($copyOutput -join "`n") -match "PASS: Xueguo Framework 9\.9\.9")) "self-check output follows the VERSION file instead of a hard-coded value"
+    Check "AC-018a" (($copyCode -ne 0) -and (($copyOutput -join "`n") -match "bundleVersion")) "changing only VERSION is rejected because manifest/README disagree"
+    $manifestCopyPath = Join-Path $frameworkCopy "java-spring\.cursor\skills\manifest.json"
+    $manifestCopyText = [System.IO.File]::ReadAllText($manifestCopyPath, $utf8NoBom) -replace '"bundleVersion":\s*"[^"]+"', '"bundleVersion": "9.9.9"'
+    [System.IO.File]::WriteAllText($manifestCopyPath, $manifestCopyText, $utf8NoBom)
+    $readmeCopyPath = Join-Path $frameworkCopy "README.md"
+    [System.IO.File]::WriteAllText($readmeCopyPath, ([System.IO.File]::ReadAllText($readmeCopyPath, $utf8NoBom) -replace [regex]::Escape($realVersion), "9.9.9"), $utf8NoBom)
+    Get-ChildItem -LiteralPath (Join-Path $frameworkCopy "docs") -File -Filter "*.md" | ForEach-Object {
+        $t = [System.IO.File]::ReadAllText($_.FullName, $utf8NoBom) -replace [regex]::Escape($realVersion), "9.9.9"
+        [System.IO.File]::WriteAllText($_.FullName, $t, $utf8NoBom)
+    }
+    $ErrorActionPreference = "Continue"
+    $copyOutput2 = @(& powershell -ExecutionPolicy Bypass -File (Join-Path $frameworkCopy "tools\validate.ps1") 2>&1 | ForEach-Object { "$_" })
+    $copyCode2 = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check "AC-018b" (($copyCode2 -eq 0) -and (($copyOutput2 -join "`n") -match "PASS: Xueguo Framework 9\.9\.9")) "self-check prints the VERSION value once all version declarations are aligned"
 } catch {
     Check "harness" $false ("unexpected harness failure: " + $_.Exception.Message)
 } finally {

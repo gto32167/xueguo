@@ -1,6 +1,6 @@
 # 链路查看器（trace-viewer）使用说明
 
-> 版本：1.11.0 ｜ Skill 位置：`java-spring/.cursor/skills/trace-viewer/` ｜ 只读工具，不改变任何任务状态
+> 版本：1.12.0 ｜ Skill 位置：`java-spring/.cursor/skills/trace-viewer/` ｜ 只读工具，不改变任何任务状态
 
 ## 一、它是什么
 

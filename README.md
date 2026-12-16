@@ -10,9 +10,18 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.9.0** | **1.10.0** | 2026-12-08 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.9.0** | **1.12.0** | 2026-12-15 | [CHANGELOG.md](CHANGELOG.md) |
 
-1.10 新增「布隆用例生成」能力（红队视角对抗性用例，docs/bloom-testcase-generation.md）与生命周期 	est-cases 步骤（TEST_EXECUTING 状态，verify/finish 后发起执行用例，只报不通过项）。
+1.12 补齐团队化闭环与宿主解耦：
+
+- **独立评审门禁**：L2/L3 `start` / `advance` 必须传 `-ContextId` 登记实现上下文；新增 `review` 命令校验独立只读子代理的评审报告（信封字段、结论、`findings_open=0`、提交号等于 HEAD、覆盖全部改动文件、评审上下文不同于实现上下文）并写 `status/reviews/`；`verify` 锚定实现/验证上下文并复核评审记录，评审后再提交或出现未覆盖改动即失效。详见 [docs/independent-review.md](docs/independent-review.md)。
+- **Harness 适配层**：核心内容与宿主目录解耦，`harness/<name>/harness.json` 描述落点，`install.ps1` / `upgrade.ps1` 支持 `-Harness`（内置 `cursor`、`claude-code`），编排器按 `framework.skill_root` 解析技能脚本。详见 [docs/harness-adapters.md](docs/harness-adapters.md)。
+- **最小运营回环**：新增 `ops` 命令，对 `FINISHED` 任务登记上线反馈/告警到 `status/ops/`，可按 `-FollowupTaskId` 创建带 `origin_task` / `origin_ops_signal` 的 DRAFT 跟进任务，`finish` 报告回指来源。详见 [docs/operations-loop.md](docs/operations-loop.md)。
+- **版本一致性**：`validate.ps1` 校验 `VERSION`、manifest、README 版本表、架构文档标题、Skill frontmatter 与 docs 版本标注一致；新增 `independent-review`、`ops-feedback` Skill，`feature-verify` 1.3.0、`backend-feature-dev` 1.2.0。
+
+1.11 编排器硬门禁：证据头校验、Maven/验证脚本由编排器取证、改动范围比对与 L0/L1 自动升级拦截、验收记录检查、布隆用例强制、执行轨迹 `trace` 与 `trace-viewer`（详见 [docs/hard-gates.md](docs/hard-gates.md)）。
+
+1.10 新增「布隆用例生成」能力（红队视角对抗性用例，docs/bloom-testcase-generation.md）与生命周期 test-cases 步骤（TEST_EXECUTING 状态，verify/finish 后发起执行用例，只报不通过项）。
 
 1.9 引入会话内并发执行体系，在流程提速之上进一步压缩单步等待：
 
@@ -50,13 +59,15 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 ```text
 需求发现 -> 执行路由 -> 需求基线 -> 变更控制 -> 状态机门禁
-        -> TDD/BUG 验证 -> 复盘沉淀 -> 并行协调 -> 选择性发布
+        -> TDD/BUG 验证 -> 独立评审 -> 复盘沉淀 -> 并行协调 -> 选择性发布
+        -> 上线反馈（ops）-> 跟进任务回到下一轮
 ```
 
 - 任务按确定性、不确定性和风险路由到 SYSTEM、AI 或 HUMAN，最终责任始终由人承担。
 - 变更按 L0-L3 分级，小范围修复采用轻量记录和最小验证，跨模块、契约、数据或高风险变化进入完整 Spec 流程。
-- L2/L3 功能通过 `AC-xxx` 验收标准和 `SM-xxx` 成功指标连接 Spec、任务、验证和测试。
+- L2/L3 功能通过 `AC-xxx` 验收标准和 `SM-xxx` 成功指标连接 Spec、任务、验证和测试，并由独立只读子代理评审。
 - 项目记忆从候选态开始，经过代码、测试或人工确认后才能晋级为已验证知识。
+- 上线后信号按 `OPS-<id>-NN` 留痕，需要处理时生成带 `origin_task` / `origin_ops_signal` 的跟进任务，避免反馈停留在聊天里。
 - 会话上下文达到配置阈值后先生成结构化检查点，再由宿主创建新会话继续任务；默认阈值为 `260000` token。
 
 ## 文档
@@ -77,18 +88,22 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 | [会话上下文](docs/context-management.md) | Token 预算、检查点和会话轮转 |
 | [版本与升级](docs/versioning-and-upgrades.md) | 语义化版本、文件所有权、升级与回退策略 |
 | [自举验证](docs/dogfooding.md) | 使用 Xueguo 验证和演进 Xueguo |
+| [Harness 适配层](docs/harness-adapters.md) | 核心与宿主目录解耦，cursor / claude-code 适配与落点 |
+| [独立评审门禁](docs/independent-review.md) | L2/L3 实现/评审上下文锚定、review 校验与 verify 复核 |
+| [运营回环](docs/operations-loop.md) | 上线信号登记、跟进任务来源关联与处置约定 |
 | [平台文档索引](java-spring/docs/README.md) | Constitution、Feature Spec 和测试文档入口 |
 
 ## 目录
 
 ```text
 xueguo/
-├── java-spring/          # Java Spring 平台包：Rules、Skills、SDD 与测试规范
+├── java-spring/          # Java Spring 平台包：Rules、Skills、SDD 与测试规范（核心内容源）
 │   ├── .cursor/
 │   │   ├── rules/
 │   │   └── skills/
 │   └── docs/
-├── templates/            # 需求、变更、任务、BUG、发布、记忆和状态模板
+├── harness/              # 宿主适配清单：cursor/、claude-code/ 的落点与技能目录
+├── templates/            # 需求、变更、任务、BUG、评审、运营信号、发布、记忆和状态模板
 ├── projects/             # 中央项目空间说明，不存放业务代码
 ├── docs/                 # 架构、流程、升级和使用文档
 ├── tools/                # 安装、升级、编排和框架校验脚本
@@ -112,6 +127,7 @@ Set-Location .\xueguo
 powershell -ExecutionPolicy Bypass -File tools\install.ps1 `
   -Target E:\path\to\business-repo `
   -ProjectId example-project `
+  -Harness cursor `
   -WhatIf
 ```
 
@@ -123,6 +139,8 @@ powershell -ExecutionPolicy Bypass -File tools\install.ps1 `
   -ProjectId example-project
 ```
 
+`-Harness` 默认 `cursor`，可选 `claude-code`（落点为 `.claude/rules` 与 `.claude/skills`）；适配清单见 [docs/harness-adapters.md](docs/harness-adapters.md)。
+
 默认在目标业务仓的同级目录创建 `xueguo-projects/<project-id>/`。如需指定中央项目空间，可增加：
 
 ```powershell
@@ -131,12 +149,13 @@ powershell -ExecutionPolicy Bypass -File tools\install.ps1 `
 
 安装完成后，业务仓会获得：
 
-| 位置 | 内容 | 所有权 |
+| 位置（cursor 适配） | 内容 | 所有权 |
 |---|---|---|
-| `.cursor/rules/` | Java Spring 通用规则 | 框架维护 |
-| `.cursor/skills/` | 需求、分析、开发、验证与复盘 Skills | 框架维护 |
+| `.cursor/rules/` | Java Spring 通用规则（claude-code 适配为 `.claude/rules/`） | 框架维护 |
+| `.cursor/skills/` | 需求、分析、评审、开发、验证、运营与复盘 Skills（claude-code 适配为 `.claude/skills/`） | 框架维护 |
 | `.agent-workflow/xueguo.ps1` | 工作流编排器 | 框架维护 |
-| `.agent-workflow/config.yaml` | 项目标识、项目空间和上下文预算 | 业务项目维护 |
+| `.agent-workflow/config.yaml` | 项目标识、harness、技能根目录、项目空间和上下文预算 | 业务项目维护 |
+| `.agent-workflow/managed-files.txt` | 本次安装的实际落点清单 | 框架维护 |
 | `xueguo-projects/<project-id>/` | 需求、任务、发布、记忆和状态索引 | 业务项目维护 |
 
 安装工具不会覆盖已存在的 `.agent-workflow/config.yaml`，也不会把业务规则写入框架内核。
@@ -160,7 +179,7 @@ powershell -ExecutionPolicy Bypass -File tools\upgrade.ps1 `
   -Target E:\path\to\business-repo
 ```
 
-升级只同步框架维护的 `.cursor/rules/`、`.cursor/skills/` 和 `.agent-workflow/xueguo.ps1`。项目配置、需求基线、任务、发布记录、项目空间和环境凭据不会被删除或覆盖。
+升级只同步框架维护的规则、技能和 `.agent-workflow/xueguo.ps1`（按项目配置的 harness 映射到对应落点）。项目配置、需求基线、任务、发布记录、项目空间、评审与运营记录不会被删除或覆盖。
 
 ## 业务项目
 
@@ -195,11 +214,15 @@ Agent 也可以使用以下入口话术：
 【需求基线】确认当前有效版本
 【新建】L2/L3 新功能主工作流：任务登记、规格门禁、影响面与字段链路、对照同模块实现、验收收口一条链
 【增量】已有接口加字段/参数的最小 diff 旁路；改可观察行为先回写 spec
+【独立评审】L2/L3 实现完成后派只读子代理评审并用 review 登记评审记录
 【BUG验证】读取 BUG 与本地规格文档，token 可用时先用接口探针复现，再制定验证层级 L1-L5 计划
 【并行协调】登记冲突范围和发布边界
-【verify】执行当前任务的最小可信验证
+【verify】执行当前任务的最小可信验证（L2/L3 同时复核验收记录与独立评审）
 【learn】复盘任务并沉淀可验证记忆
+【上线反馈】把上线后的告警/反馈登记到 FINISHED 任务，按需创建带来源的跟进任务
 ```
+
+L2/L3 任务的 `advance` 与 `start` 需要传 `-ContextId <实现上下文>`；`ops`、`review` 命令和配置字段见 [Workflow Runner](docs/workflow-runner.md)、[独立评审门禁](docs/independent-review.md)、[运营回环](docs/operations-loop.md)。
 
 完整命令和门禁规则见 [Workflow Runner](docs/workflow-runner.md)。
 
@@ -214,7 +237,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.9.0
+PASS: Xueguo Framework 1.12.0
 ```
 
 ## 开源协议
