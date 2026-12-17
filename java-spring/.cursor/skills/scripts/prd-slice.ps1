@@ -24,13 +24,18 @@ if ((Test-Path -LiteralPath $sliceInventoryPath) -or (Test-Path -LiteralPath $sl
     }
 }
 
-# 定位 PRD：显式 -PrdPath 优先，否则取特性目录下按文件名排序的第一个 prd*.md。
+# 定位 PRD：显式 -PrdPath 优先，否则取特性目录下唯一的 prd*.md。
+# 多份并存（如 prd-v1.0.md 与 prd-v1.3.md）时拒绝自动挑选，避免静默切到旧版本。
 $prdFile = ""
 if (-not [string]::IsNullOrWhiteSpace($PrdPath)) {
     $prdFile = [System.IO.Path]::GetFullPath($PrdPath)
 } else {
     $candidates = @(Get-ChildItem -LiteralPath $root -File -Filter "prd*.md" | Sort-Object Name)
-    if ($candidates.Count -gt 0) { $prdFile = $candidates[0].FullName }
+    if ($candidates.Count -gt 1) {
+        $candidateNames = ($candidates | ForEach-Object { $_.Name }) -join ", "
+        throw "Multiple PRD candidates found in feature directory ($candidateNames); pass -PrdPath to choose the current version explicitly."
+    }
+    if ($candidates.Count -eq 1) { $prdFile = $candidates[0].FullName }
 }
 if ([string]::IsNullOrWhiteSpace($prdFile) -or -not (Test-Path -LiteralPath $prdFile -PathType Leaf)) {
     throw "PRD file not found; archive the PRD into the feature directory (prd*.md) or pass -PrdPath."
@@ -77,24 +82,44 @@ if ($totalLines -eq 0 -or ([string]::IsNullOrWhiteSpace(($lines -join "")))) {
 }
 
 # 第一步：按标题行把全文分成节；节内保留标题行原文，保证切片逐字覆盖全文。
+# 代码围栏（``` / ~~~）内的行不识别为标题，避免把代码注释当成章节标题切断语义边界。
 $sections = @()
 $sectionTitle = "(前言)"
 $sectionLines = New-Object System.Collections.Generic.List[object]
-$sectionStart = 0
+$inFence = $false
 for ($i = 0; $i -lt $totalLines; $i++) {
     $line = $lines[$i]
-    if ($line -match '^\s*#{1,6}\s+\S') {
+    $trimLine = ([string]$line).TrimStart()
+    $isHeading = $false
+    if ($inFence) {
+        if ($trimLine -match '^(`{3,}|~{3,})\s*$') { $inFence = $false }
+    } elseif ($trimLine -match '^(`{3,}|~{3,})') {
+        $inFence = $true
+    } elseif ($line -match '^\s*#{1,6}\s+\S') {
+        $isHeading = $true
+    }
+    if ($isHeading) {
         if ($sectionLines.Count -gt 0) {
             $sections += ,@{ Title = $sectionTitle; Lines = $sectionLines.ToArray(); SectionId = $sections.Count }
         }
         $sectionTitle = ($line -replace '^\s*#{1,6}\s+', '').Trim()
         $sectionLines = New-Object System.Collections.Generic.List[object]
-        $sectionStart = $i
     }
     [void]$sectionLines.Add(@{ Text = $line; No = $i })
 }
 if ($sectionLines.Count -gt 0) {
     $sections += ,@{ Title = $sectionTitle; Lines = $sectionLines.ToArray(); SectionId = $sections.Count }
+}
+
+# 粘贴的纯文本（整篇没有任何 Markdown 标题）兜底：用首行非空文本作为文档标题，
+# 避免所有切片的章节路径都是"(前言)（续 n）"。
+if ($sections.Count -eq 1 -and $sections[0].Title -eq "(前言)") {
+    $firstTextLine = @($lines | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }) | Select-Object -First 1
+    if ($null -ne $firstTextLine) {
+        $fallbackTitle = ([string]$firstTextLine).Trim() -replace '\|', '/'
+        if ($fallbackTitle.Length -gt 40) { $fallbackTitle = $fallbackTitle.Substring(0, 40) + "…" }
+        if (-not [string]::IsNullOrWhiteSpace($fallbackTitle)) { $sections[0].Title = $fallbackTitle }
+    }
 }
 
 # 第二步：把每节展开为可装箱的最小单元。

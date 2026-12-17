@@ -558,6 +558,83 @@ try {
     Check "slice-extracted-pass" (($sliceCheckText -notmatch "pending slices") -and ($sliceCheckText -notmatch "does not reference any SL-xxx")) "completed slice extraction clears the slice CRITICAL findings"
     Check "slice-spotcheck-warning" ($sliceCheckText -match "Slice spot check: FR-002 states 999") "the numeric spot check flags a statement number absent from the slice source"
 
+    # Regression: "duplicate, see SL-001" in the FR ref column must not be treated as a duplicate slice id.
+    $dupRefLines = @($doneLines | ForEach-Object { $_ -replace 'FR-002 \|', 'FR-002, duplicate see SL-001 |' })
+    [System.IO.File]::WriteAllText($generatedInventory, (($dupRefLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $ErrorActionPreference = "Continue"
+    $dupRefOut = @(& powershell -ExecutionPolicy Bypass -File $checkScript -FeatureRoot $sliceFeature 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $previous
+    $dupRefText = $dupRefOut -join "`n"
+    Check "slice-duplicate-ref-safe" (($dupRefText -notmatch "Duplicate slice IDs") -and ($dupRefText -notmatch "Slice inventory has no")) "referencing SL-001 in the FR ref column is not flagged as a duplicate slice id"
+
+    # Regression: a pending row in the table blocks even when the coverage counter says 0.
+    $pendingBypassLines = @($doneLines | ForEach-Object { if ($_ -match '^\|\s*SL-001\s*\|') { $_ -replace '\| extracted \|', '| pending |' } else { $_ } })
+    [System.IO.File]::WriteAllText($generatedInventory, (($pendingBypassLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $ErrorActionPreference = "Continue"
+    $pendingBypassOut = @(& powershell -ExecutionPolicy Bypass -File $checkScript -FeatureRoot $sliceFeature 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $previous
+    $pendingBypassText = $pendingBypassOut -join "`n"
+    Check "slice-pending-row-guard" ($pendingBypassText -match "table still has 1 pending slices") "a pending row is blocked even when the coverage counter is zero"
+
+    # Regression: numbers that only appear in the slice header or the "previous context" quote do not satisfy the spot check.
+    $originHeading = -join @([char]0x23, [char]0x23, [char]0x20, [char]0x539F, [char]0x6587, [char]0xFF08, [char]0x9010, [char]0x5B57, [char]0x4FDD, [char]0x7559, [char]0xFF09)
+    $contextFixture = @(
+        '<!-- xueguo-slice',
+        'slice_id: SL-002',
+        'estimated_tokens: 48',
+        '-->',
+        '',
+        '> prior context: login within 48 seconds',
+        '',
+        $originHeading,
+        '',
+        'The report export must finish within 120 seconds.'
+    )
+    [System.IO.File]::WriteAllText((Join-Path $sliceFeature "slices\SL-002.md"), (($contextFixture -join "`r`n") + "`r`n"), $utf8Bom)
+    [System.IO.File]::WriteAllText($generatedInventory, (($doneLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $contextInventoryLines = @($inventoryLines | ForEach-Object { $_ -replace "999 seconds", "48 seconds" })
+    [System.IO.File]::WriteAllText((Join-Path $sliceFeature "requirements-inventory.md"), (($contextInventoryLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $ErrorActionPreference = "Continue"
+    $contextOut = @(& powershell -ExecutionPolicy Bypass -File $checkScript -FeatureRoot $sliceFeature 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $previous
+    $contextText = $contextOut -join "`n"
+    Check "slice-context-number-ignored" ($contextText -match "Slice spot check: FR-002 states 48") "numbers found only in slice metadata or the previous-context quote are not accepted"
+
+    # Regression: "#" lines inside fenced code blocks are not treated as Markdown headings.
+    $fenceProject = Join-Path $WorkDirectory "p7"
+    $fenceFeature = Join-Path $fenceProject "docs\features\fencedemo"
+    New-Item -ItemType Directory -Force -Path $fenceFeature | Out-Null
+    $fencePrd = @("# Demo", "", "## Interface", "", '```bash', "# start script", "./run.sh", '```', "", "## Rules", "", "Timeout is 15 minutes.")
+    [System.IO.File]::WriteAllText((Join-Path $fenceFeature "prd-v1.0.md"), (($fencePrd -join "`r`n") + "`r`n"), $utf8Bom)
+    $ErrorActionPreference = "Continue"
+    $fenceOut = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $fenceFeature -MaxTokens 500 2>&1 | ForEach-Object { "$_" })
+    $fenceCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    $fenceInventoryText = ""
+    $fenceInventoryPath = Join-Path $fenceFeature "slice-inventory.md"
+    if (Test-Path -LiteralPath $fenceInventoryPath) { $fenceInventoryText = Get-Content -LiteralPath $fenceInventoryPath -Raw -Encoding UTF8 }
+    Check "slice-fence-heading-ignored" (($fenceCode -eq 0) -and ($fenceInventoryText -notmatch "start script") -and ($fenceInventoryText -match "Rules")) "hash lines inside code fences are not sliced as headings"
+
+    # Regression: multiple prd*.md archives are rejected unless -PrdPath is explicit; a heading-less paste falls back to the first line as title.
+    $multiProject = Join-Path $WorkDirectory "p8"
+    $multiFeature = Join-Path $multiProject "docs\features\multidemo"
+    New-Item -ItemType Directory -Force -Path $multiFeature | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $multiFeature "prd-v1.0.md"), ("# Old PRD`r`n`r`nRule: 10 minutes.`r`n"), $utf8Bom)
+    [System.IO.File]::WriteAllText((Join-Path $multiFeature "prd-v1.3.md"), ("Milestone PRD`r`n`r`nRule: 15 minutes.`r`n"), $utf8Bom)
+    $ErrorActionPreference = "Continue"
+    $multiOut = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $multiFeature -MaxTokens 500 2>&1 | ForEach-Object { "$_" })
+    $multiCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check "slice-multi-prd-guard" (($multiCode -ne 0) -and (($multiOut -join "`n") -match "Multiple PRD candidates")) "multiple prd files are rejected unless -PrdPath is explicit"
+    $ErrorActionPreference = "Continue"
+    $multiOut2 = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $multiFeature -PrdPath (Join-Path $multiFeature "prd-v1.3.md") -MaxTokens 500 2>&1 | ForEach-Object { "$_" })
+    $multiCode2 = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    $multiInventoryText = ""
+    $multiInventoryPath = Join-Path $multiFeature "slice-inventory.md"
+    if (Test-Path -LiteralPath $multiInventoryPath) { $multiInventoryText = Get-Content -LiteralPath $multiInventoryPath -Raw -Encoding UTF8 }
+    Check "slice-prdpath-and-plain-title" (($multiCode2 -eq 0) -and ($multiInventoryText -match "prd-v1\.3\.md") -and ($multiInventoryText -match "Milestone PRD")) "-PrdPath selects the current PRD and a heading-less paste uses the first line as document title"
+
     # ---------- Harness adapter install/upgrade ----------
     $harnessProject = Join-Path $WorkDirectory "h1"
     New-Item -ItemType Directory -Force -Path $harnessProject | Out-Null

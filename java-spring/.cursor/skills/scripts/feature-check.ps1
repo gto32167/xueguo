@@ -134,8 +134,20 @@ $sliceRef = ""
 if (Test-Path -LiteralPath $inventoryPath -PathType Leaf) {
     $sliceRefMatch = [regex]::Match($inventory, "(?m)^\|\s*切片索引\s*\|\s*([^|]*?)\s*\|")
     if ($sliceRefMatch.Success) {
-        $sliceRef = $sliceRefMatch.Groups[1].Value.Trim()
-        if ($sliceRef -match [regex]::Escape("slice-inventory.md")) { $sliceEnabled = $true }
+        $sliceRefCell = $sliceRefMatch.Groups[1].Value.Trim()
+        $sliceRef = $sliceRefCell
+        if ($sliceRefCell -match '^(无|否|N/?A)([（(，,\s]|$)') {
+            # 显式登记"无"：未启用切片，跳过门禁。
+            $sliceEnabled = $false
+        } else {
+            $slicePathMatch = [regex]::Match($sliceRefCell, '[A-Za-z0-9_./\\-]*slice-inventory\.md')
+            if ($slicePathMatch.Success) {
+                $sliceRef = $slicePathMatch.Value
+                $sliceEnabled = $true
+            } else {
+                $warnings += "Requirements inventory slice index row has no slice-inventory.md path: $sliceRefCell"
+            }
+        }
     } elseif ($inventory -notmatch "(?m)^#{1,3}\s+元信息\s*$") {
         $warnings += "Requirements inventory has no meta table; slice index is unknown"
     } else {
@@ -147,52 +159,90 @@ if ($sliceEnabled) {
     $sliceInventoryPath = Join-Path $root ($sliceRef -replace "/", "\")
     if (Test-Path -LiteralPath $sliceInventoryPath -PathType Leaf) {
         $sliceInventory = Get-Content -LiteralPath $sliceInventoryPath -Raw -Encoding UTF8
-        if ($sliceInventory -notmatch "(?im)^\|\s*SL-\d+\s*\|") { $warnings += "Slice inventory has no SL table rows" }
-        $duplicateSlIds = @([regex]::Matches($sliceInventory, "\bSL-\d+\b") | ForEach-Object { $_.Value } | Group-Object | Where-Object Count -gt 1 | Select-Object -ExpandProperty Name)
+        # 只从段清单表格行取 SL 编号与状态，避免正文里的引用文字被误判为重复编号。
+        $sliceRows = @()
+        foreach ($sliceLine in @($sliceInventory -split "\r?\n")) {
+            $sliceRowMatch = [regex]::Match($sliceLine, '^\|\s*(SL-\d+)\s*\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|')
+            if ($sliceRowMatch.Success) {
+                $sliceRows += @{ Id = $sliceRowMatch.Groups[1].Value.Trim(); Status = $sliceRowMatch.Groups[5].Value.Trim().ToLowerInvariant() }
+            }
+        }
+        if ($sliceRows.Count -eq 0) { $warnings += "Slice inventory has no SL table rows" }
+        $duplicateSlIds = @($sliceRows | ForEach-Object { $_.Id } | Group-Object | Where-Object Count -gt 1 | Select-Object -ExpandProperty Name)
         if ($duplicateSlIds.Count -gt 0) { $critical += "Duplicate slice IDs in slice inventory: $($duplicateSlIds -join ', ')" }
+
+        # 段表里除 extracted/empty 以外的状态（含 pending、拼写错误、空值）都算未覆盖，不能只信覆盖率计数自报。
+        $pendingRows = @($sliceRows | Where-Object { $_.Status -notin @("extracted", "empty") })
+        foreach ($pendingRow in $pendingRows) {
+            if ($pendingRow.Status -ne "pending") { $warnings += "Slice $($pendingRow.Id) has unrecognized status: $($pendingRow.Status)" }
+        }
+        if ($pendingRows.Count -gt 0) {
+            $critical += "Slice inventory table still has $($pendingRows.Count) pending slices; FR extraction is incomplete"
+        }
         $uncovered = [regex]::Match($sliceInventory, "(?m)未覆盖段[^\r\n|]*\|\s*(\d+)\s*\|")
         if (-not $uncovered.Success) {
             $warnings += "Slice inventory coverage table has no uncovered-slice counter"
-        } elseif ([int]$uncovered.Groups[1].Value -gt 0) {
-            $critical += "Slice inventory has $($uncovered.Groups[1].Value) pending slices; FR extraction is incomplete"
+        } else {
+            $uncoveredCount = [int]$uncovered.Groups[1].Value
+            if ($uncoveredCount -gt 0) {
+                $critical += "Slice inventory has $uncoveredCount pending slices; FR extraction is incomplete"
+            } elseif ($pendingRows.Count -gt 0) {
+                $warnings += "Slice inventory coverage counter is 0 but $($pendingRows.Count) slice rows are still pending"
+            }
         }
 
-        # PRD 来源的 FR 必须回指 SL-xxx；补充材料来源豁免。
+        # PRD 来源的 FR 必须回指 SL-xxx；补充材料来源豁免。只认来源列，避免陈述里提到 SL 编号被当回指。
         $inventoryLines = @(Get-Content -LiteralPath $inventoryPath -Encoding UTF8)
         $frLines = @($inventoryLines | Where-Object { $_ -match '^\|\s*FR-\d+\s*\|' })
+        $sliceDir = Split-Path -Parent $sliceInventoryPath
         foreach ($frLine in $frLines) {
-            if ($frLine -match '\bSL-\d+\b' -or $frLine -match '补充材料') { continue }
-            $frId = [regex]::Match($frLine, 'FR-\d+').Value
+            $frCells = @($frLine.Split('|') | ForEach-Object { $_.Trim() })
+            if ($frCells.Count -lt 4) { continue }
+            $sourceCell = $frCells[3]
+            if ($sourceCell -match '\bSL-\d+\b') { continue }
+            if ($sourceCell -match '补充材料') { continue }
+            $frId = [regex]::Match($frCells[1], 'FR-\d+').Value
             $critical += "$frId source does not reference any SL-xxx slice"
         }
 
-        # 自动抽查：FR 陈述中的数字必须能在其 SL 源段原文中找到；未命中提示人工复核。
+        # 自动抽查：FR 陈述中的数字必须能在其 SL 源段正文中找到；未命中提示人工复核。
+        # 只比对"## 原文"之后的正文（去掉 HTML 元数据头与接上文引用行），数字按边界匹配，避免子串误命中。
+        function Get-SliceSourceBody([string]$Text) {
+            $body = $Text -replace '(?s)<!--.*?-->', ''
+            $originMarker = [regex]::Match($body, '(?m)^##\s*原文')
+            if ($originMarker.Success) { $body = $body.Substring($originMarker.Index) }
+            $bodyLines = @(($body -split "\r?\n") | Where-Object { $_ -notmatch '^\s*>' })
+            return ($bodyLines -join "`n")
+        }
         $spotChecked = 0
         foreach ($frLine in $frLines) {
             if ($spotChecked -ge 5) { break }
-            if ($frLine -notmatch '\bSL-\d+\b') { continue }
             $cells = @($frLine.Split('|') | ForEach-Object { $_.Trim() })
-            if ($cells.Count -lt 3) { continue }
+            if ($cells.Count -lt 4) { continue }
+            $sourceCell = $cells[3]
+            $slRefs = @([regex]::Matches($sourceCell, '\bSL-\d+\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+            if ($slRefs.Count -eq 0) { continue }
             $frId = [regex]::Match($cells[1], 'FR-\d+').Value
             $statement = $cells[2]
             $numbers = @([regex]::Matches($statement, '\d+(?:\.\d+)?') | ForEach-Object { $_.Value } | Sort-Object -Unique)
             if ($numbers.Count -eq 0) { continue }
             $sliceTexts = @()
             $sliceFilesOk = $true
-            foreach ($slRef in @([regex]::Matches($frLine, '\bSL-\d+\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)) {
-                $sliceFile = Join-Path $root ("slices\" + $slRef + ".md")
+            foreach ($slRef in $slRefs) {
+                $sliceFile = Join-Path $sliceDir ("slices\" + $slRef + ".md")
                 if (-not (Test-Path -LiteralPath $sliceFile -PathType Leaf)) {
                     $sliceFilesOk = $false
                     $warnings += "Slice file is missing: slices/$slRef.md"
                     continue
                 }
-                $sliceTexts += (Get-Content -LiteralPath $sliceFile -Raw -Encoding UTF8)
+                $sliceTexts += (Get-SliceSourceBody (Get-Content -LiteralPath $sliceFile -Raw -Encoding UTF8))
             }
             if (-not $sliceFilesOk -or $sliceTexts.Count -eq 0) { continue }
             foreach ($number in $numbers) {
                 $found = $false
+                $numberPattern = '(?<!\d)' + [regex]::Escape($number) + '(?!\d)'
                 foreach ($sliceText in $sliceTexts) {
-                    if ($sliceText.Contains($number)) { $found = $true; break }
+                    if ([regex]::IsMatch($sliceText, $numberPattern)) { $found = $true; break }
                 }
                 if (-not $found) {
                     $spotChecked++

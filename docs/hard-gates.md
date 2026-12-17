@@ -1,6 +1,6 @@
 # hard-gates：AI 开发硬门禁说明
 
-> 版本：1.13.0 ｜ 初版：1.11.0（2026-12-11） ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/` ｜ 1.12 增补见第七节 ｜ 1.13 增补见第八节
+> 版本：1.13.1 ｜ 初版：1.11.0（2026-12-11） ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/` ｜ 1.12 增补见第七节 ｜ 1.13 增补见第八节
 
 ## 一、解决什么问题
 
@@ -97,4 +97,4 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\trace-viewer\scripts\tra
 
 ## 八、1.13 增补
 
-- **PRD 切片门禁**：规格阶段新增机械切片（`prd-slice.ps1`，单段预算 `config.yaml` 的 `prd_slice_max_tokens` 缺省 6000 token）。`feature-check.ps1` 在切片启用时校验：`slice-inventory.md` 存在且 SL 编号不重复、未覆盖段必须为 0（CRITICAL）、PRD 来源的 FR 来源列必须回指切片编号（CRITICAL）；并自动抽查 FR 陈述中的量化数字能否在其切片原文中找到，未命中报 WARNING 提示人工复核。存量特性未登记切片索引只报 WARNING。详见 [PRD 切片机制](prd-slicing.md)。
+- **PRD 切片门禁**：规格阶段新增机械切片（`prd-slice.ps1`，单段预算 `config.yaml` 的 `prd_slice_max_tokens` 缺省 6000 token）。`feature-check.ps1` 在切片启用时校验：`slice-inventory.md` 存在且段表 SL-ID 不重复（只认段表首列）、段表无 pending 行且未覆盖段必须为 0（CRITICAL）、PRD 来源的 FR 来源列必须回指切片编号（CRITICAL）；并自动抽查 FR 陈述中的量化数字能否在其切片原文正文中找到（排除元数据头与接上文，数字按边界匹配，未命中报 WARNING）。存量特性未登记切片索引只报 WARNING；在线 PRD（语雀等）需先逐字归档为 `prd-v<版本>.md` 再切片，多份 `prd*.md` 并存必须用 `-PrdPath` 指定。详见 [PRD 切片机制](prd-slicing.md)。

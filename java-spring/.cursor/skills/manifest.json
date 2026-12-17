@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "platform": "java-spring",
   "kernelVersion": "1.9.0",
-  "bundleVersion": "1.13.0",
+  "bundleVersion": "1.13.1",
   "updatedAt": "2026-12-17",
   "skills": [
     {
@@ -15,10 +15,10 @@
     },
     {
       "name": "backend-feature-spec",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "category": "workflow",
       "status": "stable",
-      "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：PRD 先机械切片再按段抽取、需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。用户说 PRD 拆解、PRD 切片、spec、先写规格时触发。",
+      "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：在线 PRD（语雀等）先逐字归档成 md，再机械切片、按段抽取，需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。用户说 PRD 拆解、PRD 切片、spec、先写规格时触发。",
       "dependsOn": []
     },
     {

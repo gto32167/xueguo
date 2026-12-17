@@ -10,7 +10,13 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.9.0** | **1.13.0** | 2026-12-17 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.9.0** | **1.13.1** | 2026-12-17 | [CHANGELOG.md](CHANGELOG.md) |
+
+1.13.1 修复 1.13.0 切片门禁与脚本缺陷，并补充在线 PRD（语雀等）归档规则：
+
+- 门禁修复：段表 pending 行逐行校验（不再只信覆盖率计数）、SL 编号重复只认段表 SL-ID 列（合规的「重复，见 SL-001」不再误报）、数字抽查只读 `## 原文（逐字保留）` 正文并按数字边界匹配、切片目录跟随切片清单所在目录。
+- 脚本修复：`prd-slice.ps1` 忽略代码围栏内的 `#` 标题、无 Markdown 标题的纯文本用首行作为文档标题兜底、多份 `prd*.md` 并存时拒绝自动挑选并要求 `-PrdPath`。
+- 在线 PRD：语雀等无法直读的文档，先把收到的正文逐字归档为 `prd-v<版本>.md` 再切片，导出方式、来源登记、图片缺料与多版本处理见 [docs/prd-slicing.md](docs/prd-slicing.md)；`backend-feature-spec` 1.3.0 同步流程与模板。
 
 1.13 新增 PRD 切片机制，把"人工预拆 PRD 再走规格链路"固化为框架动作：
 
@@ -244,7 +250,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.13.0
+PASS: Xueguo Framework 1.13.1
 ```
 
 ## 开源协议
