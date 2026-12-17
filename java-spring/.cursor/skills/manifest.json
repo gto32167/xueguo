@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "platform": "java-spring",
   "kernelVersion": "1.9.0",
-  "bundleVersion": "1.12.0",
-  "updatedAt": "2026-12-15",
+  "bundleVersion": "1.13.0",
+  "updatedAt": "2026-12-17",
   "skills": [
     {
       "name": "project-bootstrap",
@@ -15,10 +15,10 @@
     },
     {
       "name": "backend-feature-spec",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "category": "workflow",
       "status": "stable",
-      "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。用户说 PRD 拆解、spec、先写规格时触发。",
+      "description": "读取 PRD 拆解为 docs/features/<slug> 规格工件：PRD 先机械切片再按段抽取、需求清单未归属为 0、大需求拆子特性、接口行为深度和实现落点追溯。用户说 PRD 拆解、PRD 切片、spec、先写规格时触发。",
       "dependsOn": []
     },
     {
@@ -58,10 +58,10 @@
     },
     {
       "name": "feature-analyze",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "category": "quality",
       "status": "stable",
-      "description": "在实现前检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 的一致性，发现 FR 无归属和漏实现。用户说 analyze、Spec 评审时触发。",
+      "description": "在实现前检查 Spec、需求清单、切片覆盖、追溯清单、任务、验证和 Constitution 的一致性，发现 FR 无归属和漏实现。用户说 analyze、Spec 评审时触发。",
       "dependsOn": [
         "backend-feature-spec"
       ]

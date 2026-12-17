@@ -67,6 +67,7 @@ context_management:
   rollover_threshold_tokens: 260000
   strategy: checkpoint_then_new_session
   checkpoint_directory: status/sessions
+prd_slice_max_tokens: 6000
 "@
     Set-Content -LiteralPath $configPath -Value $config.TrimStart() -Encoding UTF8
 }

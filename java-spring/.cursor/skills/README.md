@@ -14,7 +14,7 @@
 |---|---|
 | bootstrap、扫描项目约定 | `project-bootstrap` |
 | 分级、小 BUG、轻量流程 | `change-route` |
-| spec、先写规格、propose、PRD 拆解 | `backend-feature-spec` |
+| spec、先写规格、propose、PRD 拆解、PRD 切片 | `backend-feature-spec` |
 | analyze、Spec 一致性、ready 前检查 | `feature-analyze` |
 | analyze、影响分析、落仓分析 | `impact-analyze` |
 | contract、字段、DTO、接口变更 | `contract-change` |

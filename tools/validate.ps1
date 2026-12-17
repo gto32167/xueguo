@@ -12,6 +12,7 @@ $required = @(
     "docs\harness-adapters.md",
     "docs\independent-review.md",
     "docs\operations-loop.md",
+    "docs\prd-slicing.md",
     "templates\requirements\current.yaml",
     "templates\requirements\change-request.md",
     "templates\tasks\task.yaml",
@@ -46,12 +47,14 @@ $required = @(
     "java-spring\.cursor\skills\shared\toolbox.md",
     "java-spring\.cursor\skills\scripts\feature-check.ps1",
     "java-spring\.cursor\skills\scripts\api-probe.ps1",
+    "java-spring\.cursor\skills\scripts\prd-slice.ps1",
     "java-spring\docs\features\_template\spec.md",
     "java-spring\docs\features\_template\tasks.md",
     "java-spring\docs\features\_template\verify.md",
     "java-spring\docs\features\_template\requirements-inventory.md",
     "java-spring\docs\features\_template\source-inventory.md",
     "java-spring\docs\features\_template\child-features.md",
+    "java-spring\docs\features\_template\slice-inventory.md",
     "java-spring\docs\features\_template\e2e.md",
     "tools\install.ps1",
     "tools\upgrade.ps1",
@@ -174,5 +177,6 @@ if (Test-Path -LiteralPath $harnessDir -PathType Container) {
 
 $installContent = Get-Content -LiteralPath (Join-Path $root 'tools\install.ps1') -Raw -Encoding UTF8
 if ($installContent -notmatch '(?m)^\s*rollover_threshold_tokens:\s*260000\s*$') { $errors += "Default rollover threshold must be 260000 tokens." }
+if ($installContent -notmatch '(?m)^\s*prd_slice_max_tokens:\s*6000\s*$') { $errors += "Default PRD slice budget must be 6000 tokens." }
 if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_ }; exit 1 }
 Write-Output "PASS: Xueguo Framework $version"

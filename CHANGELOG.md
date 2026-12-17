@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.13.0 - 2026-12-17
+
+PRD 切片机制：把"人工预拆 PRD 再走规格链路"固化为框架动作——机械切分交给脚本、语义抽取交给模型、覆盖纳入硬门禁，解决整份 PRD 直喂 Agent 时的遗漏与做错。详细说明见 docs/prd-slicing.md。
+
+- **PRD 机械切片**：新增 `prd-slice.ps1`（`java-spring/.cursor/skills/scripts/`），PRD 归档到特性目录后运行，按语义边界（标题 > 空行段落 > 行级硬切）贪心装箱切分，单段预算缺省 6000 token（约 9000 中文字），token 估算保守偏小。产出 `slice-inventory.md` 段索引（SL 编号、章节路径、起止行、状态、FR 引用）与 `slices/SL-xxx.md` 逐字原文段文件（含接上文区块，仅理解不抽取）。预算可按模型经项目 `config.yaml` 的 `prd_slice_max_tokens` 调整；小 PRD 也生成单段切片，流程无分支；已存在切片清单时需 `-Force` 才能重建。
+- **逐段抽取**：`requirements-inventory.md` 元信息新增"切片索引"行；FR 总表来源列口径改为切片编号（`SL-001`），补充材料来源写 `补充材料§来源`；抽取按 SL 顺序逐段进行，每段只加载本段切片原文，抽完一段回写状态（extracted/empty）与 FR 引用并同步"未覆盖段"计数；跨段重复条目归属首段，不新开 FR。
+- **切片覆盖门禁**：`feature-check.ps1` 在切片启用时校验——`slice-inventory.md` 存在且 SL 编号不重复、"未覆盖段"必须为 0（>0 即 CRITICAL）、PRD 来源的 FR 来源列必须回指切片编号（CRITICAL）；并自动抽查 FR 陈述中的量化数字能否在其切片原文中找到，未命中报 WARNING 提示人工复核（专治幻觉编造口径）。存量特性未登记切片索引只报 WARNING，不阻断。
+- **Skill 与文档同步**：`backend-feature-spec` 1.2.0（流程 10 步扩为 11 步，新增切片步骤与逐段抽取规则）、`feature-analyze` 1.1.0（检查矩阵新增切片覆盖条目）；`manifest.json` bundleVersion 1.13.0；新增 `slice-inventory.md` 模板与 `docs/prd-slicing.md`，更新 `requirements-inventory.md`、`proposal.md` 模板、`docs/backend-golden-path.md`、`docs/framework-architecture.md`、`docs/hard-gates.md`；`install.ps1` 的 config 模板新增 `prd_slice_max_tokens: 6000`；冒烟测试补充切片生成、pending 拦截、FR 回指与数字抽查用例。
+
+升级后需要留意的行为变化：
+
+- 新建 L2/L3 特性的规格阶段默认执行切片；存量特性（元信息无切片索引行）`feature-check` 只报 WARNING，可按需补登记"无"或补切片。
+- 已安装项目的 `config.yaml` 由项目所有，升级不会自动追加 `prd_slice_max_tokens`；脚本回退缺省 6000，需要调整请手工添加。
+- PRD 版本升级需用 `-Force` 重新切片，会清空段状态与 FR 引用，必须重新逐段抽取并重挂 FR。
+
 ## 1.12.0 - 2026-12-15
 
 团队化闭环与宿主解耦：独立评审门禁、Harness 适配层、最小运营回环，并统一版本一致性校验。详细说明见 docs/independent-review.md、docs/harness-adapters.md、docs/operations-loop.md。

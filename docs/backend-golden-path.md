@@ -7,7 +7,7 @@
 ## 标准流程
 
 ```text
-bootstrap -> spec（清单/拆子/深度） -> analyze -> dev（backend-feature-dev 主工作流：contract/implement 内联） -> verify -> finish
+bootstrap -> spec（切片/清单/拆子/深度） -> analyze -> dev（backend-feature-dev 主工作流：contract/implement 内联） -> verify -> finish
 ```
 
 该路径适用于 L2/L3 契约变更。1.8 起 `backend-feature-dev` 是主入口，把 contract、implement 编排为内部阶段（原 Skill 保留为深度参考）；进入实现前仍先运行 `feature-analyze` 检查 Spec、需求清单、追溯清单、任务、验证和 Constitution 映射。L0/L1 局部修复由 `incremental-feature` 走 `docs/change-risk-routing.md` 的轻量路径；一旦发现共享字段、消费者或接口影响，立即升级到本路径。
@@ -16,6 +16,7 @@ bootstrap -> spec（清单/拆子/深度） -> analyze -> dev（backend-feature-
 
 `spec` 阶段由 `backend-feature-spec` 产出，按规模裁剪：
 
+- PRD 切片：PRD 归档后先由 `prd-slice.ps1` 机械切片（`slice-inventory.md` + `slices/`），FR 按段顺序抽取且来源列回指切片编号，未覆盖段必须为 0（见 [PRD 切片机制](prd-slicing.md)）。
 - 必建：`proposal.md`、`spec.md`（六要素 + 接口行为 + 待确认 + 决策记录）、`requirements-inventory.md`（FR 总表，未归属必须为 0）、`source-inventory.md`（需求到实现落点追溯）、`tasks.md`、`verify.md`。
 - 大需求拆子：`child-features.md`（子列表、依赖边、共享资产），每个子特性独立目录，禁止空壳子规格。
 - 验收先行：`e2e.md` 定义 P0 冒烟场景，实现后由 `feature-verify` 执行回填。

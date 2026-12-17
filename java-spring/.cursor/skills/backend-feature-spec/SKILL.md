@@ -1,7 +1,7 @@
 ---
 name: backend-feature-spec
-version: 1.1.0
-description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求清单逐条对照、大需求拆子特性、强制接口行为深度和实现落点追溯。用户说 PRD 拆解、需求拆解、epic、spec、propose、先写规格时触发。
+version: 1.2.0
+description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：PRD 先机械切片再按段逐条抽取、需求清单逐条对照、大需求拆子特性、强制接口行为深度和实现落点追溯。用户说 PRD 拆解、PRD 切片、需求拆解、epic、spec、propose、先写规格时触发。
 ---
 
 # Backend Feature Spec
@@ -21,24 +21,27 @@ description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求�
 ## 流程
 
 1. 材料清点：确认 PRD、原型、接口文档、会议纪要等输入；PRD 原文归档到特性目录（如 `prd-v1.0.md`）或登记 `prd_ref` 链接，两者必须至少其一。
-2. 判定特性规模：可拆成多个可独立交付的子特性（多接口组、多模块、多消费端）时走 epic 拆子；单一交付物走单特性。
-3. epic 拆子：在父特性目录创建 `child-features.md`（子列表、依赖边、共享资产、建议实现顺序），为每个子特性建立独立目录并对其执行步骤 4-8；禁止空壳子 spec。
-4. 逐条抽取 `requirements-inventory.md`：FR 总表（陈述、来源章节、接口、状态场景、归属、缺料）、澄清与口径变更、覆盖率；未归属必须为 0，Out 必须有理由，量化口径原样保留。
-5. 复制 `docs/features/_template/` 到特性目录，填写 `proposal.md`、`spec.md`、`status.yaml`，`proposal.md` 背景写明 `prd_ref`。
-6. spec 强制深度：接口行为表（触发、行为、结果与限制，异常/空值/防重必须落行）、状态与流转、调用与依赖、验收场景、`AC-xxx`/`SM-xxx` 编号、待确认 `OQ-xxx`、决策记录。
-7. 生成 `source-inventory.md`：每条 FR 落到 spec 落点、task 和实现落点；实现落点未分析时可先写"待分析"，结果标 `pending`。
-8. 编写 `e2e.md`：P0 验收冒烟场景与不在范围声明。
-9. 明确需求是否影响外部接口契约；涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。
-10. 运行 [feature-analyze](../feature-analyze/SKILL.md)，CRITICAL 为 0 才允许进入实现；随后用 `xueguo.ps1 advance` 推进任务状态（见 [toolbox](../shared/toolbox.md)）。
+2. PRD 切片：PRD 已归档后运行 `scripts/prd-slice.ps1 -FeatureRoot docs/features/<slug>` 生成 `slice-inventory.md` 与 `slices/SL-xxx.md`（token 预算读项目 config.yaml 的 `prd_slice_max_tokens`，缺省 6000）。切分是机械操作，禁止模型手工切分或改写切片原文；小 PRD 也生成单段切片，流程无分支。PRD 仅有链接无归档时，在 `requirements-inventory.md` 元信息把切片索引登记为"无"，并在交付说明中提示归档。
+3. 判定特性规模：可拆成多个可独立交付的子特性（多接口组、多模块、多消费端）时走 epic 拆子；单一交付物走单特性。
+4. epic 拆子：在父特性目录创建 `child-features.md`（子列表、依赖边、共享资产、建议实现顺序），为每个子特性建立独立目录并对其执行步骤 5-9；禁止空壳子 spec。
+5. 顺序逐段抽取 `requirements-inventory.md`：按 SL 编号顺序逐段读取 `slices/SL-xxx.md`，每段只加载本段切片原文（接上文区块仅用于理解，不作抽取来源）；FR 总表（陈述、来源、接口、状态场景、归属、缺料）的来源列写切片编号，补充材料来源写 `补充材料§来源`；抽完一段即在 `slice-inventory.md` 回写该段状态（extracted/empty）与 FR 引用，并同步"未覆盖段"计数；跨段重复条目归属首段记"重复，见首段编号"；未归属必须为 0，Out 必须有理由，量化口径原样保留。
+6. 复制 `docs/features/_template/` 到特性目录，填写 `proposal.md`、`spec.md`、`status.yaml`，`proposal.md` 背景写明 `prd_ref` 与切片索引。
+7. spec 强制深度：接口行为表（触发、行为、结果与限制，异常/空值/防重必须落行）、状态与流转、调用与依赖、验收场景、`AC-xxx`/`SM-xxx` 编号、待确认 `OQ-xxx`、决策记录。
+8. 生成 `source-inventory.md`：每条 FR 落到 spec 落点、task 和实现落点；实现落点未分析时可先写"待分析"，结果标 `pending`。
+9. 编写 `e2e.md`：P0 验收冒烟场景与不在范围声明。
+10. 明确需求是否影响外部接口契约；涉及业务语义、资金、权限、状态、删除或不可逆契约时，登记人工门禁和决策人。
+11. 运行 [feature-analyze](../feature-analyze/SKILL.md)，CRITICAL 为 0 才允许进入实现；随后用 `xueguo.ps1 advance` 推进任务状态（见 [toolbox](../shared/toolbox.md)）。
 
 ## 并发提示
 
 - 步骤 1 材料清点：PRD、原型、接口文档相互独立，合并为一次批量读取。
-- 步骤 3 epic 拆子：父目录 `child-features.md`（依赖边、共享资产、实现顺序）必须先行落盘；无依赖边且无共享文件的子特性可交子代理并行起草，每个子代理只写自己的子目录；有依赖边或共享资产的子特性按建议顺序串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
+- 步骤 2 切片由脚本机械完成，先于一切抽取动作；切片完成前不得开始抽 FR。
+- 步骤 4 epic 拆子：父目录 `child-features.md`（依赖边、共享资产、实现顺序）必须先行落盘；无依赖边且无共享文件的子特性可交子代理并行起草，每个子代理只写自己的子目录；有依赖边或共享资产的子特性按建议顺序串行。剧本见 [parallel-playbook](../shared/parallel-playbook.md)。
 
 ## 规格深度门禁
 
 - inventory 覆盖率"未归属"大于 0 时禁止标记 `ready`。
+- 启用切片时，`slice-inventory.md` 的"未覆盖段"大于 0、或 PRD 来源的 FR 来源列未回指切片编号，禁止标记 `ready`。
 - `source-inventory.md` 的 `pending` 未清零前，`status.yaml` 不得标记 `ready`。
 - 待确认高严重度 `OQ` 未解决时，登记人工门禁，不允许用临时假设代替真实口径。
 - Plan 发现 Spec 未声明的边界、接口、数据表、依赖或权限行为时，先回写 Spec，再重新检查 Plan。
@@ -51,6 +54,7 @@ description: 读取 PRD 并拆解为 docs/features/<slug> 规格工件：需求�
 回复特性目录、子特性拆分结论（如有）、inventory 覆盖率（总数、归属、Out、未归属）、待确认 OQ 数量、待分析仓库和下一步 `【analyze】<slug>`。
 
 - [ ] PRD 原文或 `prd_ref` 已登记
+- [ ] `slice-inventory.md` 已生成且未覆盖段 = 0（未启用切片时元信息登记为"无"）
 - [ ] inventory 未归属 = 0，Out 均有理由
 - [ ] `source-inventory.md` 已生成（`pending` 允许，`ready` 前必须清零）
 - [ ] feature-analyze 已执行且 CRITICAL = 0

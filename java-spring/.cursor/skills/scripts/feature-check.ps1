@@ -127,6 +127,87 @@ if (Test-Path -LiteralPath $e2ePath -PathType Leaf) {
 
 # --- end 1.7 additions ---
 
+# --- 1.13 additions: PRD slice inventory coverage ---
+
+$sliceEnabled = $false
+$sliceRef = ""
+if (Test-Path -LiteralPath $inventoryPath -PathType Leaf) {
+    $sliceRefMatch = [regex]::Match($inventory, "(?m)^\|\s*切片索引\s*\|\s*([^|]*?)\s*\|")
+    if ($sliceRefMatch.Success) {
+        $sliceRef = $sliceRefMatch.Groups[1].Value.Trim()
+        if ($sliceRef -match [regex]::Escape("slice-inventory.md")) { $sliceEnabled = $true }
+    } elseif ($inventory -notmatch "(?m)^#{1,3}\s+元信息\s*$") {
+        $warnings += "Requirements inventory has no meta table; slice index is unknown"
+    } else {
+        $warnings += "Requirements inventory meta table has no slice index row"
+    }
+}
+
+if ($sliceEnabled) {
+    $sliceInventoryPath = Join-Path $root ($sliceRef -replace "/", "\")
+    if (Test-Path -LiteralPath $sliceInventoryPath -PathType Leaf) {
+        $sliceInventory = Get-Content -LiteralPath $sliceInventoryPath -Raw -Encoding UTF8
+        if ($sliceInventory -notmatch "(?im)^\|\s*SL-\d+\s*\|") { $warnings += "Slice inventory has no SL table rows" }
+        $duplicateSlIds = @([regex]::Matches($sliceInventory, "\bSL-\d+\b") | ForEach-Object { $_.Value } | Group-Object | Where-Object Count -gt 1 | Select-Object -ExpandProperty Name)
+        if ($duplicateSlIds.Count -gt 0) { $critical += "Duplicate slice IDs in slice inventory: $($duplicateSlIds -join ', ')" }
+        $uncovered = [regex]::Match($sliceInventory, "(?m)未覆盖段[^\r\n|]*\|\s*(\d+)\s*\|")
+        if (-not $uncovered.Success) {
+            $warnings += "Slice inventory coverage table has no uncovered-slice counter"
+        } elseif ([int]$uncovered.Groups[1].Value -gt 0) {
+            $critical += "Slice inventory has $($uncovered.Groups[1].Value) pending slices; FR extraction is incomplete"
+        }
+
+        # PRD 来源的 FR 必须回指 SL-xxx；补充材料来源豁免。
+        $inventoryLines = @(Get-Content -LiteralPath $inventoryPath -Encoding UTF8)
+        $frLines = @($inventoryLines | Where-Object { $_ -match '^\|\s*FR-\d+\s*\|' })
+        foreach ($frLine in $frLines) {
+            if ($frLine -match '\bSL-\d+\b' -or $frLine -match '补充材料') { continue }
+            $frId = [regex]::Match($frLine, 'FR-\d+').Value
+            $critical += "$frId source does not reference any SL-xxx slice"
+        }
+
+        # 自动抽查：FR 陈述中的数字必须能在其 SL 源段原文中找到；未命中提示人工复核。
+        $spotChecked = 0
+        foreach ($frLine in $frLines) {
+            if ($spotChecked -ge 5) { break }
+            if ($frLine -notmatch '\bSL-\d+\b') { continue }
+            $cells = @($frLine.Split('|') | ForEach-Object { $_.Trim() })
+            if ($cells.Count -lt 3) { continue }
+            $frId = [regex]::Match($cells[1], 'FR-\d+').Value
+            $statement = $cells[2]
+            $numbers = @([regex]::Matches($statement, '\d+(?:\.\d+)?') | ForEach-Object { $_.Value } | Sort-Object -Unique)
+            if ($numbers.Count -eq 0) { continue }
+            $sliceTexts = @()
+            $sliceFilesOk = $true
+            foreach ($slRef in @([regex]::Matches($frLine, '\bSL-\d+\b') | ForEach-Object { $_.Value } | Sort-Object -Unique)) {
+                $sliceFile = Join-Path $root ("slices\" + $slRef + ".md")
+                if (-not (Test-Path -LiteralPath $sliceFile -PathType Leaf)) {
+                    $sliceFilesOk = $false
+                    $warnings += "Slice file is missing: slices/$slRef.md"
+                    continue
+                }
+                $sliceTexts += (Get-Content -LiteralPath $sliceFile -Raw -Encoding UTF8)
+            }
+            if (-not $sliceFilesOk -or $sliceTexts.Count -eq 0) { continue }
+            foreach ($number in $numbers) {
+                $found = $false
+                foreach ($sliceText in $sliceTexts) {
+                    if ($sliceText.Contains($number)) { $found = $true; break }
+                }
+                if (-not $found) {
+                    $spotChecked++
+                    $warnings += "Slice spot check: $frId states $number but its slice source does not contain it"
+                    break
+                }
+            }
+        }
+    } else {
+        $critical += "Slice inventory file is missing but requirements inventory registers: $sliceRef"
+    }
+}
+
+# --- end 1.13 additions ---
+
 if ([string]::IsNullOrWhiteSpace($BaseRef)) {
     $warnings += "BaseRef not supplied; code-to-Spec drift check was not run"
 } else {

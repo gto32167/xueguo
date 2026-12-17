@@ -1,6 +1,6 @@
 # hard-gates：AI 开发硬门禁说明
 
-> 版本：1.12.0 ｜ 初版：1.11.0（2026-12-11） ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/` ｜ 1.12 增补见第七节
+> 版本：1.13.0 ｜ 初版：1.11.0（2026-12-11） ｜ 关联任务：`TASK-1100` ｜ 规格与设计：`java-spring/docs/features/hard-gates/` ｜ 1.12 增补见第七节 ｜ 1.13 增补见第八节
 
 ## 一、解决什么问题
 
@@ -94,3 +94,7 @@ powershell -ExecutionPolicy Bypass -File .cursor\skills\trace-viewer\scripts\tra
 - **运营回环**：新增 `ops` 命令（仅 `FINISHED` 任务），把上线信号追加到 `status/ops/<任务号>-ops.md`，可按 `-FollowupTaskId` 创建带 `origin_task` / `origin_ops_signal` 的 DRAFT 跟进任务，跟进任务 `finish` 报告输出 Origin 段。详见 [运营回环](operations-loop.md)。
 - **Harness 适配层**：`harness/<name>/harness.json` 描述业务仓落点，`install.ps1` / `upgrade.ps1` 支持 `-Harness`（内置 `cursor`、`claude-code`），编排器按 `framework.skill_root` 解析技能脚本，不再硬编码 `.cursor`。详见 [Harness 适配层](harness-adapters.md)。
 - **版本一致性**：`validate.ps1` 校验 `VERSION`、`manifest.json` 的 `bundleVersion`、README 版本表、架构文档标题、Skill frontmatter 与 manifest 版本及文档内 `版本：x.y.z` 标注一致。
+
+## 八、1.13 增补
+
+- **PRD 切片门禁**：规格阶段新增机械切片（`prd-slice.ps1`，单段预算 `config.yaml` 的 `prd_slice_max_tokens` 缺省 6000 token）。`feature-check.ps1` 在切片启用时校验：`slice-inventory.md` 存在且 SL 编号不重复、未覆盖段必须为 0（CRITICAL）、PRD 来源的 FR 来源列必须回指切片编号（CRITICAL）；并自动抽查 FR 陈述中的量化数字能否在其切片原文中找到，未命中报 WARNING 提示人工复核。存量特性未登记切片索引只报 WARNING。详见 [PRD 切片机制](prd-slicing.md)。

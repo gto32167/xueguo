@@ -10,7 +10,13 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 
 | 平台 | `kernelVersion` | `bundleVersion` | 发布日期 | 变更明细 |
 |---|---:|---:|---|---|
-| Java Spring | **1.9.0** | **1.12.0** | 2026-12-15 | [CHANGELOG.md](CHANGELOG.md) |
+| Java Spring | **1.9.0** | **1.13.0** | 2026-12-17 | [CHANGELOG.md](CHANGELOG.md) |
+
+1.13 新增 PRD 切片机制，把"人工预拆 PRD 再走规格链路"固化为框架动作：
+
+- **PRD 机械切片**：PRD 归档后由 `prd-slice.ps1` 按语义边界 + token 预算（缺省 6000 token/段，config 可调）机械切片，产出 `slice-inventory.md` 段索引与逐字原文段文件；切分是确定性机械操作，禁止模型手切。详见 [docs/prd-slicing.md](docs/prd-slicing.md)。
+- **逐段抽取**：FR 按 SL 顺序逐段抽取，每段只加载本段原文，来源列回指切片编号，抽完一段回写状态与未覆盖段计数。
+- **切片覆盖门禁**：`feature-check.ps1` 校验未覆盖段必须为 0、PRD 来源 FR 必须回指切片编号（CRITICAL），并自动抽查 FR 陈述中的量化数字能否在切片原文中找到（WARNING 提示人工复核）；`backend-feature-spec` 1.2.0、`feature-analyze` 1.1.0。
 
 1.12 补齐团队化闭环与宿主解耦：
 
@@ -82,6 +88,7 @@ Xueguo 是一套面向 Java 8、Spring 和 Maven 多模块项目的 Agent 研发
 | [接口探针](docs/api-probe.md) | BUG 修复的接口复现、token 管理和探针证据 |
 | [工作流编排器](docs/workflow-runner.md) | 任务创建、状态推进、门禁、验证和收尾命令 |
 | [硬门禁说明](docs/hard-gates.md) | AI 开发硬门禁：证据校验、执行轨迹、范围比对、验收分离 |
+| [PRD 切片机制](docs/prd-slicing.md) | PRD 机械切片、逐段抽取与切片覆盖门禁 |
 | [链路查看器](docs/trace-viewer.md) | 任务执行链路的只读回放、证据核对与异常发现 |
 | [布隆用例生成](docs/bloom-testcase-generation.md) | 红队视角对抗性用例生成与 test-cases 执行步骤 |
 | [并行开发与发布](docs/parallel-development-and-release.md) | 冲突登记、任务隔离和选择性发布 |
@@ -209,7 +216,7 @@ powershell -ExecutionPolicy Bypass -File .agent-workflow\xueguo.ps1 `
 Agent 也可以使用以下入口话术：
 
 ```text
-【PRD拆解】读取 PRD 原文并拆解为 Feature Spec 规格工件，登记 PRD 来源
+【PRD拆解】读取 PRD 原文并拆解为 Feature Spec 规格工件：先机械切片再按段抽取，登记 PRD 来源与切片索引
 【需求发现】整理客户问题和目标，不急着写代码
 【需求基线】确认当前有效版本
 【新建】L2/L3 新功能主工作流：任务登记、规格门禁、影响面与字段链路、对照同模块实现、验收收口一条链
@@ -237,7 +244,7 @@ powershell -ExecutionPolicy Bypass -File tools\validate.ps1
 验证通过后应输出：
 
 ```text
-PASS: Xueguo Framework 1.12.0
+PASS: Xueguo Framework 1.13.0
 ```
 
 ## 开源协议

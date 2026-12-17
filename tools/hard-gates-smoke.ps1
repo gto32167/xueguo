@@ -464,6 +464,100 @@ try {
     if (Test-Path -LiteralPath $opsFile) { $opsText = Get-Content -LiteralPath $opsFile -Raw -Encoding UTF8 }
     Check "ops-seq" (($r.Code -eq 0) -and ($opsText -match "## OPS-5001-02") -and ($opsText -match "disposition: recorded")) "a second ops signal increments the signal id and stays recorded"
 
+    # ---------- Project 6: PRD slice gate ----------
+    $sliceProject = Join-Path $WorkDirectory "p6"
+    $sliceFeature = Join-Path $sliceProject "docs\features\slicedemo"
+    New-Item -ItemType Directory -Force -Path $sliceFeature | Out-Null
+    $loginLines = 1..30 | ForEach-Object { "The login API must respond within 30 seconds under load and reject the sixth retry per account per hour." }
+    $reportLines = 1..30 | ForEach-Object { "The report export must finish within 120 seconds for 10000 rows and keep row counts accurate." }
+    $prdLines = @("# Demo PRD", "", "## Login", "") + $loginLines + @("", "## Report", "") + $reportLines + @("")
+    [System.IO.File]::WriteAllText((Join-Path $sliceFeature "prd-v1.0.md"), (($prdLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $sliceScript = Join-Path $FrameworkRoot "java-spring\.cursor\skills\scripts\prd-slice.ps1"
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $sliceOut = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $sliceFeature -MaxTokens 40 2>&1 | ForEach-Object { "$_" })
+    $sliceGuardCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check "slice-min-budget-guard" ($sliceGuardCode -ne 0) "a slice budget below 500 tokens is rejected"
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $sliceOut = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $sliceFeature -MaxTokens 500 2>&1 | ForEach-Object { "$_" })
+    $sliceCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    $sliceInventoryText = ""
+    $generatedInventory = Join-Path $sliceFeature "slice-inventory.md"
+    if (Test-Path -LiteralPath $generatedInventory) { $sliceInventoryText = Get-Content -LiteralPath $generatedInventory -Raw -Encoding UTF8 }
+    Check "slice-generate" (($sliceCode -eq 0) -and (Test-Path -LiteralPath $generatedInventory) -and (Test-Path -LiteralPath (Join-Path $sliceFeature "slices\SL-001.md")) -and (Test-Path -LiteralPath (Join-Path $sliceFeature "slices\SL-002.md"))) "prd-slice generates the slice inventory and one file per slice"
+    Check "slice-pending-fresh" ($sliceInventoryText -match "pending") "a fresh slice inventory marks every slice pending"
+
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $sliceOut = @(& powershell -ExecutionPolicy Bypass -File $sliceScript -FeatureRoot $sliceFeature -MaxTokens 500 2>&1 | ForEach-Object { "$_" })
+    $sliceRerunCode = $LASTEXITCODE
+    $ErrorActionPreference = $previous
+    Check "slice-force-guard" ($sliceRerunCode -ne 0) "re-running prd-slice without -Force is rejected"
+
+    # requirements-inventory fixture: slice index enabled, FR-002 still uses a bare PRD source.
+    $sliceIndexLabel = -join @([char]0x5207, [char]0x7247, [char]0x7D22, [char]0x5F15)
+    $inventoryLines = @(
+        "# Requirements Inventory: slicedemo",
+        "",
+        "## FR table",
+        "",
+        "| FR-ID | statement | source | module | scenario | owner | gap |",
+        "|---|---|---|---|---|---|---|",
+        "| FR-001 | login returns within 30 seconds | SL-001 | login-api | normal | feature | none |",
+        "| FR-002 | export finishes within 120 seconds | PRD section 2 | report-api | normal | feature | none |",
+        "",
+        "## meta",
+        "",
+        "| item | value |",
+        "|---|---|",
+        "| prd_ref | prd-v1.0.md |",
+        ("| " + $sliceIndexLabel + " | slice-inventory.md |"),
+        "")
+    [System.IO.File]::WriteAllText((Join-Path $sliceFeature "requirements-inventory.md"), (($inventoryLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $checkScript = Join-Path $FrameworkRoot "java-spring\.cursor\skills\scripts\feature-check.ps1"
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $sliceCheckOut = @(& powershell -ExecutionPolicy Bypass -File $checkScript -FeatureRoot $sliceFeature 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $previous
+    $sliceCheckText = $sliceCheckOut -join "`n"
+    Check "slice-pending-critical" ($sliceCheckText -match "pending slices") "feature-check blocks while slices are still pending"
+    Check "slice-backref-critical" ($sliceCheckText -match "FR-002 source does not reference any SL-xxx slice") "feature-check requires PRD-sourced FR rows to reference slices"
+
+    # Completed extraction fixture: all slices extracted, counter zeroed, FR-002 references SL-002 but states a number the slice never had.
+    $uncoveredLabel = -join @([char]0x672A, [char]0x8986, [char]0x76D6, [char]0x6BB5, [char]0xFF08, [char]0x5FC5, [char]0x987B, [char]0x4E3A, [char]0x20, [char]0x30, [char]0xFF09)
+    $doneLines = @(
+        "# Slice Inventory: slicedemo",
+        "",
+        "## slices",
+        "",
+        "| SL-ID | chapter | lines | tokens | status | FR refs |",
+        "|---|---|---|---|---|---|",
+        "| SL-001 | Demo PRD / Login | 1-6 | 30 | extracted | FR-001 |",
+        "| SL-002 | Report | 7-10 | 25 | extracted | FR-002 |",
+        "",
+        "## coverage",
+        "",
+        "| metric | count |",
+        "|---|---|",
+        "| total | 2 |",
+        "| extracted | 2 |",
+        "| empty | 0 |",
+        ("| " + $uncoveredLabel + " | 0 |"),
+        "")
+    [System.IO.File]::WriteAllText($generatedInventory, (($doneLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $inventoryLines = @($inventoryLines | ForEach-Object { $_ -replace [regex]::Escape("export finishes within 120 seconds | PRD section 2"), "export finishes within 999 seconds | SL-002" })
+    [System.IO.File]::WriteAllText((Join-Path $sliceFeature "requirements-inventory.md"), (($inventoryLines -join "`r`n") + "`r`n"), $utf8Bom)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    $sliceCheckOut = @(& powershell -ExecutionPolicy Bypass -File $checkScript -FeatureRoot $sliceFeature 2>&1 | ForEach-Object { "$_" })
+    $ErrorActionPreference = $previous
+    $sliceCheckText = $sliceCheckOut -join "`n"
+    Check "slice-extracted-pass" (($sliceCheckText -notmatch "pending slices") -and ($sliceCheckText -notmatch "does not reference any SL-xxx")) "completed slice extraction clears the slice CRITICAL findings"
+    Check "slice-spotcheck-warning" ($sliceCheckText -match "Slice spot check: FR-002 states 999") "the numeric spot check flags a statement number absent from the slice source"
+
     # ---------- Harness adapter install/upgrade ----------
     $harnessProject = Join-Path $WorkDirectory "h1"
     New-Item -ItemType Directory -Force -Path $harnessProject | Out-Null

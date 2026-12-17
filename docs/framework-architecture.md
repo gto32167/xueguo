@@ -38,6 +38,7 @@ Xueguo 是跨项目复用的 Agent 研发协作框架。框架仓只维护通用
 | 会话预算 | 达到 token 阈值后以结构化检查点轮转会话 | 项目配置 + `status/sessions/` |
 | 变更风险路由 | 按风险选择 L0-L3 最小充分流程，避免小修复流程官僚化 | `change-risk-routing.md` + `change-route` Skill |
 | Spec 锚定 | 以 AC/SM 编号连接 Spec、任务、验证和测试，检查 Constitution 与 Spec 漂移 | `feature-analyze` + `feature-check.ps1` |
+| PRD 切片 | 长 PRD 先机械切片再按段抽取，防长上下文遗漏；未覆盖段与 FR 回指纳入门禁 | `prd-slice.ps1` + `slice-inventory.md` 门禁 |
 | 工作流编排 | 推进任务状态、执行门禁和生成收尾报告 | `.agent-workflow/xueguo.ps1` |
 | 独立评审门禁 | L2/L3 实现上下文与评审上下文锚定、评审记录校验、提交与覆盖范围过期检查 | `review` 命令 + `independent-review` Skill |
 | 运营回环 | 已 FINISHED 任务登记上线信号，按需生成带来源字段的跟进任务 | `ops` 命令 + `ops-feedback` Skill |

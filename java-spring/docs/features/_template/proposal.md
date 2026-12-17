@@ -4,7 +4,7 @@
 
 记录需求来源、业务目标和本次改动要解决的问题。
 
-- PRD 来源（prd_ref）：{{PRD 链接或归档路径，无 PRD 时写 N/A}}
+- PRD 来源（prd_ref）：{{PRD 链接或归档路径，无 PRD 时写 N/A}}；已启用切片时附切片索引路径（slice-inventory.md）
 
 ## 范围
 
